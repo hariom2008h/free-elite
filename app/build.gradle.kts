@@ -1,24 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
 plugins {
     id("com.android.application")
     kotlin("android")
     kotlin("plugin.compose")
 }
 
-val syncRepoAssets by tasks.registering(Sync::class) {
-    from(rootProject.layout.projectDirectory.dir("shaders")) {
-        into("shaders")
-    }
-    from(rootProject.layout.projectDirectory.dir("preset-spec/examples")) {
-        into("examples")
-    }
-    into(layout.buildDirectory.dir("generated/repoAssets"))
-}
+abstract class SyncRepoAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val shadersDir: DirectoryProperty
 
-tasks.matching {
-    (it.name.startsWith("merge") || it.name.startsWith("generate")) && it.name.endsWith("Assets")
-}.configureEach {
-    dependsOn(syncRepoAssets)
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val examplesDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fs: FileSystemOperations
+
+    @TaskAction
+    fun sync() {
+        fs.sync {
+            from(shadersDir) { into("shaders") }
+            from(examplesDir) { into("examples") }
+            into(outputDir)
+        }
+    }
 }
 
 android {
@@ -40,11 +59,17 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        create("preview") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release", "debug")
         }
     }
 
@@ -61,8 +86,6 @@ android {
         compose = true
     }
 
-    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/repoAssets"))
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -71,6 +94,18 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val taskProvider = tasks.register<SyncRepoAssetsTask>(
+            "sync${variant.name.replaceFirstChar { it.uppercase() }}RepoAssets",
+        ) {
+            shadersDir.set(rootProject.layout.projectDirectory.dir("shaders"))
+            examplesDir.set(rootProject.layout.projectDirectory.dir("preset-spec/examples"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(taskProvider, SyncRepoAssetsTask::outputDir)
     }
 }
 
