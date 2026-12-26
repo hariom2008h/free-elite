@@ -1,0 +1,108 @@
+# Phone par kya kya jaanchna hai (user ke liye)
+
+Code bana hua hai aur CI me compile + tests pass hain, par **asli phone par kuch pakka nahi** (`CLAUDE.md`).
+User ye khud karega aur natija batayega. Natija milte hi `docs/TODO.md` aur `docs/STATUS.md` me likho.
+
+**Pehle:** GitHub → Actions → sabse naya "Build APK" run → `app-debug` artifact → install. Accessibility **owner user**
+me chalu karo (Guest user me wo apne aap band ho jati hai; wo code ki dikkat nahi). Rules → "पहचान जाँचने के tools" →
+Detection report **ON**.
+
+Har item ke saamne likho: ✅ theek / ❌ galat / ❓ pata nahi, aur jo dikha wo.
+
+## 1. Pakadna (sabse zaroori)
+
+1. YouTube **Shorts feed** kholo → Ruko ka pause screen aata hai? (TODO #8)
+2. Instagram **Reels** kholo → pause aata hai? (#8)
+3. Snapchat **Spotlight** kholo, 3-4 video swipe karo → pause aata hai? Na aaye to Detection report copy karke bhejo (#1, #17)
+4. Report me "Android gave no screen content" likha aaye to bhi bhejo (Snapchat chhupa raha hoga)
+
+## 2. Galat pause nahi aana chahiye
+
+5. YouTube Shorts **banana/editor** (camera, "Discard / Save as draft") → koi pause nahi (#9)
+6. Instagram: Camera, Stories banana, DM (messages) → koi pause nahi (#10)
+7. Snapchat: Camera, Chat → koi pause nahi (#10)
+8. Ulta khatra: YouTube ka **asli Shorts feed** ab bhi rukta hai (yani feed ki ID me "shorts_edit" nahi aayi)? (#9, aur 1 dekho)
+
+## 3. Swipe ginti (#11)
+
+9. Pass lekar 5 Shorts/Reels swipe karo → 5 ke baad pause wapas aata hai?
+10. Comments kholo aur unhe scroll karo → ye swipe me nahi ginne chahiye (pass jaldi khatam nahi hona chahiye)
+11. Report me "scroll" lines dekho: `from=` / `to=` ke number aate hain (ya -1)? Asli video badalne par "PAGER, counted"
+    likha hai? Comments par "not the pager, not counted"? Warna us app me swipe limit kabhi nahi lagegi
+
+## 4. Reason screen (#12)
+
+12. "फिर भी देखना है" → likhne ki jagah par tap karo → keyboard khulta hai
+13. Keyboard ke bahar kahin tap karo, ya keyboard ka ✓ (Done) dabao → keyboard hat jata hai?
+14. Keyboard hatne ke baad "देखने दो" aur 1 / 2 / 5 minute wale buttons poore dikhte hain?
+
+## 5. Free minutes (naya, 13 Dec)
+
+15. Rules → "रोज़ के free minutes" me 10 (default) dikhta hai; − / + se 0 se 30 tak 5-5 ke kadam me badalta hai
+16. Free minutes (jaise 5) rakho, kisi app ke Shorts kholo → **pause nahi aata**, ek chhoti toast "free N मिनट बाकी" aati hai
+17. Shorts dekhte raho: minute ginte hain? Home par "आज के free minutes" me kam hote jaate hain? (Home par wapas aao)
+18. Free minutes khatam hone par normal pause screen wapas aata hai? Home par "ख़त्म" dikhta hai?
+19. Free minutes chalte waqt Shorts chhodkar doosra app ya Home kholo, ya screen band karo → minute nahi ghatne chahiye (Home par dekho)
+20. Free minutes **0** karo → Home par wo line gayab, aur pehli baar se pause aata hai
+21. Raat (23:00-06:00) ya Sakht mode me free minutes nahi milte (seedha Back), Home par line gayab
+22. Aadhi raat ke baad bank wapas poora hota hai
+
+## 6. Permission buttons phone ke hisaab se (naya, 13 Dec, #2)
+
+23. Redmi/Xiaomi par: Setup me "Auto-start खोलें" aur "Battery saver खोलें" dikhte hain, aur dabane par sahi screen khulti hai?
+24. Agar wo screen na khule: app info khulta hai, aur wo button ab dikhna band ho jata hai?
+25. **Dusre brand ke phone** (Samsung, Realme, Oppo, Vivo, OnePlus, Pixel...) par ye do buttons **nahi** dikhne chahiye.
+    Battery / Notification / Accessibility / Overlay wale buttons har phone par rahte hain
+26. Detection report copy karke dekho: sabse upar ek `phone:` line hai (company, model, Android version, kaunsi
+    maker screen khulti hai)? Isse pata chalega ki doosre phone par kya hua
+
+## 7. Home aur baaki (#13-#16)
+
+27. Jo app phone me install nahi, Home par uski row gayab; neeche "ये भी supported हैं..." line (#13)
+28. "रोक वाली screen आज़माएँ" practice theek chalti hai, aankde nahi badhte (#13)
+29. Detection report me teeno apps ke scan ek saath, upar ginti-line me teeno ke number (#14)
+30. Owner user me Accessibility apne aap band nahi hoti, notification "रुको चालू है" dikhti hai (#15)
+31. Raat (23-06) ka seedha Back sahi jagah chalta hai, aur Back se koi sheet/dialog nahi khulta (#16)
+
+## 8. Naya Setup UI (naya, 13 Dec, #3)
+
+32. Setup ke upar heading "ज़रूरी अनुमति, फिर काम शुरू" (koi ginti nahi). Cards: 1 Accessibility, 2 दूसरे apps के ऊपर, phir bina number ka Notification toggle, phir bina number ka "Phone इसे बंद न करे" card
+33. "शुरू करें" tab tak dhundhla/band rehta hai jab tak 1 aur 2 dono hari (✓ हो गया) na ho jayein; dono ke baad narangi hota hai. Notification ON hone ki zaroorat nahi
+34. "App info खोलें" button par dark kinara (outline) dikhta hai, safed par safed nahi
+35. Xiaomi/Redmi/POCO par: extras card me "Xiaomi / HyperOS पर पूरी मदद देखें" link dikhta hai, dabane par 4 step wali screen khulti hai, aur Back/"ठीक है, हो गया" se wapas aata hai. Dusre brand par ye link **nahi** dikhna chahiye
+36. Setup ho jane ke baad Accessibility band karo → app kholne par Home ke upar bada kala banner "Accessibility बंद है"; "Accessibility चालू करें" dabane par settings khulti hain; wapas aane par banner gayab
+37. Banner ke neeche: Xiaomi par "बार-बार बंद हो तो: Xiaomi की मदद", dusre phones par "Restricted" hint + "App info खोलें"
+38. Setup ke baad Accessibility band karo → Setup **nahi** aata, Home aata hai. Overlay ki anumati hatao → Setup wapas aata hai. Notification band karne par Setup **nahi** aana chahiye
+
+## 9. Notification toggle (naya, 14 Dec)
+
+39. Fresh install par Setup me Notification toggle **band** hai aur uske neeche koi "Permission Denied" section nahi dikhta
+40. **Android 13+ phone** (Redmi Note 13 Pro, Android 15): toggle ON karo → system popup aata hai. "Allow" → toggle ON rehta hai, koi denied section nahi
+41. Wahi, "Don't allow" → toggle turant wapas OFF, uske neeche "Notification की अनुमति ज़रूरी है..." + "Settings खोलें" button
+42. "Settings खोलें" → Ruko ki **Notification settings** seedhe khulti hain (App info nahi). Wahan notification chalu karke wapas aao → denied section apne aap chhup jata hai (toggle abhi OFF rahega, tum phir ON karo → ab seedha ON)
+43. Do baar "Don't allow" ke baad toggle ON karo (Android popup dabata hai) → bina popup ke toggle wapas OFF aur denied section dikhta hai
+44. Toggle ON hone par chup notification "रुको चालू है" dikhti hai (Accessibility chalu ho to); OFF karne par chali jati hai
+45. Toggle Rules screen me bhi hai aur wahi kaam karta hai; app band karke kholo to saved halat (ON/OFF) wahi rehti hai
+46. (Agar Android 12 ya purana phone mile) toggle ON karo: system me notification chalu ho to ON; system me band ho to toggle wapas OFF + denied section. Is phone par popup **nahi** aana chahiye
+47. Purani APK se update karne par (jinhone pehle Setup kar liya tha): toggle ON dikhta hai aur notification pehle jaisi chalti hai
+
+## 10. Aankde (statistics) (naya, 24 Dec, #30; 25 Dec ko badla: chips nahi, ek page)
+
+48. Pause screen par "फिर भी देखना है" → wajah screen par sirf text box aur minute chunna. **Koi chip nahi.** 3 shabd likhne par "देखने दो" chalta hai
+49. Wajah screen par "आपकी वजह सिर्फ़ इस phone में रहती है।" jaisi koi extra line nahi
+50. Home: "पिछली बार आपने लिखा था" aur "इस हफ़्ते" card **nahi** hone chahiye. Uski jagah ek poori chaudai ka outline button "आँकड़े देखें" (nayi install par bhi dikhe)
+51. Button dabao: ek alag page "आपके आँकड़े", sab kuch ek hi scroll me upar se neeche (alag "आदत" / "वजहें" screen nahi). Bilkul nayi install par (kuch record nahi): "अभी हिसाब नहीं..." jaisa saaf text, koi khali chart / 0 ka dhaancha nahi
+52. 3-4 baar "वापस चलो" dabao, 1-2 baar pass lo (wajah likhkar), ek video dekho jab tak pass chale. Aankde page: aaj ka count sahi ho (ख़ुद छोड़ा = "वापस चलो" ki ginti, छूट ली = pass ki ginti). Avadhi (aaj / 7 din / 30 din / सब) badalne par ginti badle
+53. **Sabse zaroori:** pass ke dauran jitne minute asli me video dekha, "मिनट देखे" aur "जितना माँगा, उतना देखा?" me lagbhag utna hi dikhe (±1 min). Pass poora hone ke baad hi "माँगे/देखे" wali line aati hai. Free minute me dekhne par "मुफ़्त मिनट में ... देखे" line aani chahiye
+54. Raat (23-06) ya strict mode me bina pooche wapas bheja jaye: "रुको ने भेजा" ginti badhe, "ख़ुद छोड़ा" nahi
+55. Page ke neeche likhi hui wajahen: sabse nayi upar, har ek ke saath din/samay, app, kitna माँगा / kitna देखा. 5 se zyada ho to "सब दिखाएँ" / "कम दिखाएँ". Koi chip ya wajah-wise % **nahi**. Pass ke liye wajah likhna zaroori hai, isliye is list me har pass dikhna chahiye
+56. "इतिहास मिटाएँ" → pehle poochta hai (inline, page me hi); "रहने दें" se kuch nahi hota; "हाँ, मिटाएँ" se sab saaf, page wapas "अभी हिसाब नहीं"
+57. Back: aankde page se Back → Home. Home se Back app band
+58. App band karke dobara kholo, phone restart karo: history bani rehni chahiye. Ruko ko "Force stop" karo, phir 1-2 rukne ke baad bhi purani ginti bachi ho
+59. "रोक वाली screen आज़माएँ" (demo) se history me kuch **nahi** judna chahiye
+60. Teeno bhashaon me (Hinglish, हिंदी, English) aankde page ke shabd poore dikhein. **Gol (pill) shape ki jaanch:** avadhi ke 4 button ek-ek line me, Home/Setup/Rules ke gol button, Language picker, aur pause screen ka "...खुला है" wala pill. Kisi me text ke neeche-neeche aakar shape ke upar na chadhe, aur kuch katta ya bahar nikalta na ho. **Chhote phone par aur Settings me bada font** lagakar bhi dekho
+
+## Natija kaise bhejna hai
+
+Phone se sirf itna: item number + ✅/❌ + ek line. Gadbad ho to us app ki **Detection report** (Report copy) bhejo; usme
+sirf view ID, class aur size hota hai, screen ka text nahi.
