@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <style name="Theme.Ruko" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/paper</item>
-        <item name="android:colorAccent">@color/ink</item>
-    </style>
+    <style name="Theme.FreeElite" parent="android:Theme.Material.NoActionBar" />
 </resources>

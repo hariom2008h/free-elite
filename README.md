@@ -1,39 +1,25 @@
-# रुको (Ruko)
+# Free Elite
 
-YouTube Shorts, Instagram Reels ya Snapchat Spotlight khulte hi Ruko ek pal rokta hai.
+Free and open-source Android video editor built around an open preset format.
 
-- **Rok screen**: saans lene ka intezaar (15, 30, 60, 120 second), phir bhi dekhna ho to kaaran (3 shabd) aur samay (1, 2, 5 minute).
-- **Rozana chhoot**: 1 se 10 (default 3). Khatam hone par sirf "वापस चलो".
-- **5 swipe ki seema**, **raat 11 se subah 6 tak poori rok**, **sakht mode**.
-- **Bhasha**: Hinglish, हिंदी, English.
-- **Font**: Anek Devanagari (SIL Open Font License, `app/src/main/assets/licenses`).
-- Internet permission nahi hai. Sab kuch phone par hi rehta hai.
+**Status:** active prototype. Working: preset spec v1, parser/validator, keyframe evaluator,
+first shader, CI, and the Compose UI app (`:app`: Preset Hub, One-Tap Player, Curve Editor with
+Value/Speed graphs, and Canvas Multi-Track Timeline).
 
-## APK kaise banayein
+| Folder | What | License |
+|---|---|---|
+| `preset-spec/` | format, schema, examples | Apache-2.0 (examples: CC0-1.0) |
+| `core-model/` | pure Kotlin parser and evaluator | Apache-2.0 |
+| `shaders/` | one folder per effect | Apache-2.0 |
+| `app/` | Android Compose UI (`minSdk 26`) | GPL-3.0-or-later |
+| everything else, including the future engine | | GPL-3.0-or-later |
 
-**GitHub par (computer ki zaroorat nahi):** is folder ki saari files ek repository ki `main` branch mein daalein.
-**Actions → Build APK** chalega. Poora hone par `ruko-debug-apk` download karke zip kholein aur APK install karein.
+## Run tests & build debug APK
 
-GitHub har build ko nayi debug key se sign karta hai, isliye naya APK lagane se pehle purana uninstall karein.
+    ./gradlew test
+    ./gradlew :app:assembleDebug
 
-**Computer par:** folder ko Android Studio mein kholein aur Run dabayein.
-
-## Phone par setup
-
-1. App kholein aur bhasha chunein.
-2. Accessibility chalu karein. Agar switch "Restricted" dikhe: App info → ⋮ → **Allow restricted settings**.
-3. "Display over other apps" ki anumati dein.
-
-## Agar Shorts ya Reels na rukein
-
-Pehchaan doosre apps ke andar ke view ID par tiki hai, jo unke update ke saath badal sakte hain.
-Rules `app/src/main/java/com/ruko/app/core/Detection.kt` mein hain.
-
-## Code ka naksha
-
-| Folder | Kaam |
-| --- | --- |
-| `core/` | Rules, pehchaan, teeno bhashayein (Android se alag, tested) |
-| `data/` | Phone par settings aur aaj ke aankde |
-| `service/` | Accessibility service, rok wali window, awaaz band karna |
-| `ui/` | Compose screens |
+## Next
+1. `core-engine`: GLES 3.0 renderer for one image
+2. Export spike: Media3 Transformer + custom GlEffect, against own MediaCodec loop
+3. Audio playback sync (`sourceStartMs` + `beatsMs`) wired into the app player

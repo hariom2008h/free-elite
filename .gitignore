@@ -1,12 +1,9 @@
-.gradle
-.kotlin
+.gradle/
+.kotlin/
 build/
-local.properties
-.idea
-*.iml
-.DS_Store
-
-# Signing keys must never be committed.
-*.keystore
+*.apk
 *.jks
-*keystore*.txt
+*.keystore
+local.properties
+*.xml.local
+samples-private/
