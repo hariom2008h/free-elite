@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.freeelite.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,14 +21,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +56,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,32 +77,45 @@ import org.freeelite.model.SlotType
 fun PresetHubScreen(
     library: List<PresetDocument>,
     effectsSpec: Map<String, EffectSpec>,
-    onOpenPlayer: (PresetDocument) -> Unit,
+    onCreateFromPhotos: (uris: List<Uri>) -> Unit,
+    onUseTemplateWithPhotos: (doc: PresetDocument, uris: List<Uri>) -> Unit,
     onOpenEditor: (PresetDocument) -> Unit,
-    onCreateProject: (name: String, width: Int, height: Int, fps: Int, durationMs: Int) -> Unit,
+    onCreateBlankProject: (name: String, width: Int, height: Int, fps: Int, durationMs: Int) -> Unit,
     onImportJson: (String) -> List<PresetError>,
 ) {
-    var showNewDialog by remember { mutableStateOf(false) }
+    var showNewBlankDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showShadersSheet by remember { mutableStateOf(false) }
+    var pendingTemplateDoc by remember { mutableStateOf<PresetDocument?>(null) }
+
+    val newProjectMultiPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onCreateFromPhotos(uris)
+        }
+    }
+
+    val templateMultiPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15),
+    ) { uris ->
+        val doc = pendingTemplateDoc
+        pendingTemplateDoc = null
+        if (doc != null && uris.isNotEmpty()) {
+            onUseTemplateWithPhotos(doc, uris)
+        }
+    }
 
     Scaffold(
         containerColor = FreeEliteColors.BgCanvas,
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Free Elite",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = FreeEliteColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Open Preset Editor · free-elite/preset@1",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FreeEliteColors.TextMuted,
-                        )
-                    }
+                    Text(
+                        text = "Free Elite",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = FreeEliteColors.TextPrimary,
+                    )
                 },
                 actions = {
                     TextButton(
@@ -105,10 +124,10 @@ fun PresetHubScreen(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Shaders (${effectsSpec.size})")
+                        Text("Effects (${effectsSpec.size})")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = FreeEliteColors.SurfaceDark),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = FreeEliteColors.BgCanvas),
             )
         },
     ) { padding ->
@@ -116,30 +135,94 @@ fun PresetHubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // CapCut / VN style Hero "+ New Project" Card (Multi-Photo Picker!)
+            item {
+                Surface(
+                    onClick = {
+                        newProjectMultiPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(112.dp),
+                    color = Color.Transparent,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color(0xFF0EA5E9), Color(0xFF10B981)),
+                                ),
+                            )
+                            .padding(18.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "New Project",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "New Project",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "Pick multiple photos & edit on timeline",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Secondary quick options row
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Button(
-                        onClick = { showNewDialog = true },
+                    OutlinedButton(
+                        onClick = { showNewBlankDialog = true },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = FreeEliteColors.AccentCyan),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, FreeEliteColors.BorderStrong),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF06131D))
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("New Project", color = Color(0xFF06131D), fontWeight = FontWeight.SemiBold)
+                        Text("Blank Project")
                     }
                     OutlinedButton(
                         onClick = { showImportDialog = true },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, FreeEliteColors.BorderStrong),
                     ) {
                         Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -151,29 +234,34 @@ fun PresetHubScreen(
 
             item {
                 Text(
-                    text = "PRESETS & TEMPLATES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = FreeEliteColors.TextMuted,
-                    modifier = Modifier.padding(top = 6.dp),
+                    text = "Templates",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = FreeEliteColors.TextPrimary,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
 
             items(library, key = { it.id }) { doc ->
-                PresetCard(
+                TemplateCard(
                     document = doc,
-                    onQuickPlay = { onOpenPlayer(doc) },
-                    onOpenStudio = { onOpenEditor(doc) },
+                    onUseTemplate = {
+                        pendingTemplateDoc = doc
+                        templateMultiPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onPreviewDemo = { onOpenEditor(doc) },
                 )
             }
         }
     }
 
-    if (showNewDialog) {
-        NewProjectDialog(
-            onDismiss = { showNewDialog = false },
+    if (showNewBlankDialog) {
+        NewBlankProjectDialog(
+            onDismiss = { showNewBlankDialog = false },
             onCreate = { name, w, h, fps, dur ->
-                showNewDialog = false
-                onCreateProject(name, w, h, fps, dur)
+                showNewBlankDialog = false
+                onCreateBlankProject(name, w, h, fps, dur)
             },
         )
     }
@@ -201,7 +289,7 @@ fun PresetHubScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Installed Shader Plugins",
+                    text = "Installed Effects",
                     style = MaterialTheme.typography.titleMedium,
                     color = FreeEliteColors.TextPrimary,
                 )
@@ -222,11 +310,11 @@ fun PresetHubScreen(
                             Spacer(Modifier.height(4.dp))
                             spec.params.forEach { (paramName, paramSpec) ->
                                 val detail = when (paramSpec) {
-                                    is ParamSpec.Number -> "float [${paramSpec.min}..${paramSpec.max}], default ${paramSpec.default}"
-                                    is ParamSpec.Flag -> "bool, default ${paramSpec.default}"
+                                    is ParamSpec.Number -> "${paramSpec.min} .. ${paramSpec.max}"
+                                    is ParamSpec.Flag -> "on / off"
                                 }
                                 Text(
-                                    text = "• $paramName: $detail",
+                                    text = "• $paramName ($detail)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = FreeEliteColors.TextSecondary,
                                 )
@@ -241,26 +329,30 @@ fun PresetHubScreen(
 }
 
 @Composable
-private fun PresetCard(
+private fun TemplateCard(
     document: PresetDocument,
-    onQuickPlay: () -> Unit,
-    onOpenStudio: () -> Unit,
+    onUseTemplate: () -> Unit,
+    onPreviewDemo: () -> Unit,
 ) {
     val preset = document.preset
     val imageSlots = preset.slots.count { it.type == SlotType.IMAGE }
-    val beatCount = preset.audio?.beatsMs?.size ?: 0
+    val aspectLabel = when {
+        preset.canvas.width < preset.canvas.height -> "9:16"
+        preset.canvas.width > preset.canvas.height -> "16:9"
+        else -> "1:1"
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = FreeEliteColors.SurfaceElevated),
         border = BorderStroke(1.dp, FreeEliteColors.BorderSubtle),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -271,29 +363,11 @@ private fun PresetCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "by ${preset.author ?: "Community"} · ${preset.license ?: "Open"}",
+                        text = "$imageSlots photos · ${TimelineEngine.formatTimeShort(preset.canvas.durationMs)} · $aspectLabel",
                         style = MaterialTheme.typography.bodySmall,
-                        color = FreeEliteColors.TextMuted,
+                        color = FreeEliteColors.TextSecondary,
                     )
                 }
-                Surface(
-                    color = FreeEliteColors.SurfaceCard,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = "${preset.canvas.width}×${preset.canvas.height} · ${preset.canvas.fps}fps",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreeEliteColors.AccentCyan,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatChip("${TimelineEngine.formatTimeShort(preset.canvas.durationMs)}")
-                StatChip("${preset.layers.size} layers")
-                StatChip("$imageSlots photo slots")
-                if (beatCount > 0) StatChip("$beatCount beats", highlight = FreeEliteColors.BeatGold)
             }
 
             Row(
@@ -301,26 +375,28 @@ private fun PresetCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    onClick = onQuickPlay,
+                    onClick = onPreviewDemo,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
+                        .weight(0.9f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, FreeEliteColors.BorderStrong),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("One-Tap Play")
+                    Text("Preview")
                 }
                 Button(
-                    onClick = onOpenStudio,
+                    onClick = onUseTemplate,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = FreeEliteColors.SurfaceCard),
+                        .weight(1.2f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = FreeEliteColors.AccentCyan),
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = FreeEliteColors.AccentCyan)
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF06131D))
                     Spacer(Modifier.width(6.dp))
-                    Text("Curve Studio", color = FreeEliteColors.TextPrimary)
+                    Text("Use Template", color = Color(0xFF06131D), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -328,22 +404,7 @@ private fun PresetCard(
 }
 
 @Composable
-private fun StatChip(label: String, highlight: Color = FreeEliteColors.TextSecondary) {
-    Surface(
-        color = FreeEliteColors.BgCanvas.copy(alpha = 0.7f),
-        shape = RoundedCornerShape(6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = highlight,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-        )
-    }
-}
-
-@Composable
-private fun NewProjectDialog(
+private fun NewBlankProjectDialog(
     onDismiss: () -> Unit,
     onCreate: (name: String, width: Int, height: Int, fps: Int, durationMs: Int) -> Unit,
 ) {
@@ -361,7 +422,7 @@ private fun NewProjectDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = FreeEliteColors.SurfaceDark,
-        title = { Text("New Preset Project", color = FreeEliteColors.TextPrimary) },
+        title = { Text("Blank Project", color = FreeEliteColors.TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -371,7 +432,7 @@ private fun NewProjectDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("Aspect Ratio", style = MaterialTheme.typography.bodySmall, color = FreeEliteColors.TextSecondary)
+                Text("Frame Size", style = MaterialTheme.typography.bodySmall, color = FreeEliteColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     aspects.forEachIndexed { idx, (label, _, _) ->
                         FilterChip(
@@ -385,18 +446,16 @@ private fun NewProjectDialog(
                         )
                     }
                 }
-                Text("FPS & Duration", style = MaterialTheme.typography.bodySmall, color = FreeEliteColors.TextSecondary)
+                Text("FPS & Length", style = MaterialTheme.typography.bodySmall, color = FreeEliteColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(24, 30, 60).forEach { candidate ->
+                    listOf(30, 60).forEach { candidate ->
                         FilterChip(
                             selected = fps == candidate,
                             onClick = { fps = candidate },
                             label = { Text("${candidate}fps") },
                         )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(4, 6, 10, 15).forEach { sec ->
+                    listOf(4, 6, 10).forEach { sec ->
                         FilterChip(
                             selected = durationSec == sec,
                             onClick = { durationSec = sec },
@@ -410,7 +469,7 @@ private fun NewProjectDialog(
             Button(
                 onClick = {
                     val (_, w, h) = aspects[aspectIndex]
-                    onCreate(name.ifBlank { "Untitled" }, w, h, fps, durationSec * 1000)
+                    onCreate(name.ifBlank { "My Edit" }, w, h, fps, durationSec * 1000)
                 },
             ) {
                 Text("Create")
@@ -437,7 +496,7 @@ private fun ImportPresetDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Paste any free-elite/preset@1 JSON. Errors are pinpointed by JSON pointer.",
+                    text = "Paste a free-elite/preset@1 JSON file.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FreeEliteColors.TextSecondary,
                 )
@@ -475,7 +534,7 @@ private fun ImportPresetDialog(
             Button(
                 onClick = { errors = onImport(jsonText) },
             ) {
-                Text("Validate & Open")
+                Text("Open")
             }
         },
         dismissButton = {

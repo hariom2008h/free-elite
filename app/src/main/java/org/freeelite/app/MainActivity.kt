@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.freeelite.app.editor.model.EditorToolSheet
 import org.freeelite.app.ui.AppScreen
 import org.freeelite.app.ui.FreeEliteViewModel
 import org.freeelite.app.ui.screens.PresetHubScreen
@@ -30,15 +31,22 @@ class MainActivity : ComponentActivity() {
                     AppScreen.PRESET_HUB -> PresetHubScreen(
                         library = state.library,
                         effectsSpec = state.effectsSpec,
-                        onOpenPlayer = { vm.openInPlayer(it) },
+                        onCreateFromPhotos = { uris -> vm.createProjectFromPickedPhotos(uris) },
+                        onUseTemplateWithPhotos = { doc, uris -> vm.fillTemplateWithPickedPhotos(doc, uris) },
                         onOpenEditor = { vm.openInEditor(it) },
-                        onCreateProject = { name, w, h, fps, dur ->
-                            vm.createNewProject(name, w, h, fps, dur, "#0E1117")
+                        onCreateBlankProject = { name, w, h, fps, dur ->
+                            vm.createNewProject(name, w, h, fps, dur, "#0A0D12")
                         },
                         onImportJson = { raw -> vm.importJsonPreset(raw) },
                     )
                     AppScreen.STUDIO_EDITOR -> {
-                        BackHandler { vm.navigateToHub() }
+                        BackHandler {
+                            if (state.activeToolSheet != EditorToolSheet.NONE) {
+                                vm.setToolSheet(EditorToolSheet.NONE)
+                            } else {
+                                vm.navigateToHub()
+                            }
+                        }
                         StudioEditorScreen(
                             state = state,
                             slotBitmaps = bitmaps,

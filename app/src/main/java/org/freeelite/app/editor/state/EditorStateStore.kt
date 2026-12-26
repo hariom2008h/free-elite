@@ -4,6 +4,8 @@ package org.freeelite.app.editor.state
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.freeelite.app.editor.math.HandleMirrorMode
+import org.freeelite.app.editor.math.MotionPresets
+import org.freeelite.app.editor.model.EditorToolSheet
 import org.freeelite.app.editor.model.GraphMode
 import org.freeelite.app.editor.model.KeyBeatRef
 import org.freeelite.app.editor.model.MediaSlotOverride
@@ -18,6 +20,7 @@ import org.freeelite.app.editor.model.availableChannels
 import org.freeelite.app.editor.model.propertyFor
 import org.freeelite.app.editor.model.withProperty
 import org.freeelite.model.Audio
+import org.freeelite.model.Canvas as PresetCanvas
 import org.freeelite.model.Ease
 import org.freeelite.model.Effect
 import org.freeelite.model.EffectSpec
@@ -38,12 +41,13 @@ data class EditorUiState(
     val activeDocument: PresetDocument,
     val effectsSpec: Map<String, EffectSpec>,
     val studioMode: StudioMode = StudioMode.EDITOR,
-    val workspaceTab: WorkspaceTab = WorkspaceTab.CURVE,
+    val workspaceTab: WorkspaceTab = WorkspaceTab.TIMELINE,
+    val activeToolSheet: org.freeelite.app.editor.model.EditorToolSheet = org.freeelite.app.editor.model.EditorToolSheet.NONE,
     val selectedLayerIndex: Int = 0,
     val selectedChannel: PropertyChannel = PropertyChannel.TransformScale,
     val separateDimensions: Boolean = true,
     val graphMode: GraphMode = GraphMode.VALUE,
-    val showReferenceGraph: Boolean = true,
+    val showReferenceGraph: Boolean = false,
     val autoZoomHeight: Boolean = true,
     val snapEnabled: Boolean = true,
     val handleMirrorMode: HandleMirrorMode = HandleMirrorMode.ALIGNED,
@@ -59,6 +63,7 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val validationErrors: List<PresetError> = emptyList(),
     val mediaSlots: Map<String, MediaSlotOverride> = emptyMap(),
+    val audioDisplayLabel: String? = null,
     val waveformBars: FloatArray = FloatArray(0),
     val statusBanner: String? = null,
 ) {
@@ -136,6 +141,7 @@ class EditorStateStore(
             library = updatedLibrary,
             activeDocument = document,
             studioMode = studioMode,
+            activeToolSheet = EditorToolSheet.NONE,
             selectedLayerIndex = 0,
             selectedChannel = channel,
             selectedKeyIndex = if (keys.isNotEmpty()) 0 else null,
@@ -161,6 +167,10 @@ class EditorStateStore(
 
     fun setWorkspaceTab(tab: WorkspaceTab) {
         state = state.copy(workspaceTab = tab)
+    }
+
+    fun setToolSheet(sheet: EditorToolSheet) {
+        state = state.copy(activeToolSheet = sheet)
     }
 
     fun togglePlayback() {
@@ -749,7 +759,7 @@ class EditorStateStore(
     fun deleteSelectedLayer() {
         val layers = state.preset.layers
         if (layers.size <= 1) {
-            setBanner("At least one layer is required by free-elite/preset@1")
+            setBanner("At least 1 clip is required on timeline")
             return
         }
         val removeIdx = state.selectedLayerIndex
@@ -759,6 +769,246 @@ class EditorStateStore(
         commitDiscreteDocument(state.activeDocument.copy(preset = state.preset.copy(layers = updatedLayers), beatLinks = updatedLinks))
         selectLayer(removeIdx.coerceAtMost(updatedLayers.lastIndex))
     }
+
+    /**
+     * Creates a brand-new multi-photo project with sequential clips & slots (`photo1..photoN`).
+     */
+    fun createProjectFromPhotos(
+        projectId: String,
+        name: String,
+        photoCount: Int,
+        width: Int = 1080,
+        height: Int = 1920,
+        fps: Int = 60,
+        clipDurationMs: Int = 2000,
+    ): List<String> {
+        val safeCount = photoCount.coerceIn(1, PresetParser.MAX_LAYERS)
+        val perClip = clipDurationMs.coerceIn(500, PresetParser.MAX_DURATION_MS / safeCount)
+        val totalDuration = (safeCount * perClip).coerceIn(1000, PresetParser.MAX_DURATION_MS)
+        val slots = (1..safeCount).map { Slot("photo$it", SlotType.IMAGE) } + Slot("music", SlotType.AUDIO)
+        val beats = (0 until safeCount).map { it * perClip }
+        val snapEase = Ease.Bezier(0.2, 0.8, 0.2, 1.0)
+        val layers = (0 until safeCount).map { idx ->
+            val start = idx * perClip
+            val end = ((idx + 1) * perClip).coerceAtMost(totalDuration)
+            val animDur = (end - start).coerceAtMost(600)
+            Layer(
+                id = "l${idx + 1}",
+                slot = "photo${idx + 1}",
+                startMs = start,
+                endMs = end,
+                fit = Fit.COVER,
+                x = Property.Constant(0.0),
+                y = Property.Constant(0.0),
+                scale = Property.Animated(listOf(Key(0, 1.18, snapEase), Key(animDur, 1.0, Ease.Linear))),
+                rotation = Property.Constant(0.0),
+                opacity = Property.Constant(1.0),
+                effects = emptyList(),
+            )
+        }
+        val preset = Preset(
+            name = name.ifBlank { "My Edit" },
+            author = "You",
+            license = "CC0-1.0",
+            canvas = PresetCanvas(width, height, fps, totalDuration, "#0A0D12"),
+            slots = slots,
+            audio = Audio("music", 0, beats),
+            layers = layers,
+        )
+        val doc = PresetDocument(id = projectId, preset = preset, beatLinks = emptyMap(), isBuiltIn = false)
+        openDocument(doc, studioMode = StudioMode.EDITOR)
+        return (1..safeCount).map { "photo$it" }
+    }
+
+    /**
+     * Appends [count] new photo clips sequentially to the end of the timeline, expanding
+     * composition duration if needed, and returns the newly generated slot IDs.
+     */
+    fun appendPhotoLayers(count: Int, clipDurationMs: Int = 2000): List<String> {
+        val currentLayers = state.preset.layers
+        val availableLayerRoom = (PresetParser.MAX_LAYERS - currentLayers.size).coerceAtLeast(0)
+        val existingImageSlots = state.preset.slots.count { it.type == SlotType.IMAGE }
+        val availableSlotRoom = (PresetParser.MAX_SLOTS - state.preset.slots.size).coerceAtLeast(0)
+        val addCount = minOf(count, availableLayerRoom, availableSlotRoom)
+        if (addCount <= 0) {
+            setBanner("Maximum clips or slots reached (${PresetParser.MAX_LAYERS} clips)")
+            return emptyList()
+        }
+
+        val usedSlotIds = state.preset.slots.map { it.id }.toMutableSet()
+        val usedLayerIds = currentLayers.map { it.id }.toMutableSet()
+        val newSlots = mutableListOf<Slot>()
+        val newLayers = mutableListOf<Layer>()
+        val createdSlotIds = mutableListOf<String>()
+
+        var cursorMs = currentLayers.maxOfOrNull { it.endMs } ?: 0
+        var slotCounter = existingImageSlots + 1
+        var layerCounter = currentLayers.size + 1
+        val snapEase = Ease.Bezier(0.2, 0.8, 0.2, 1.0)
+
+        repeat(addCount) {
+            if (cursorMs + 200 > PresetParser.MAX_DURATION_MS) return@repeat
+            while ("photo$slotCounter" in usedSlotIds) slotCounter++
+            val slotId = "photo$slotCounter"
+            usedSlotIds += slotId
+
+            while ("l$layerCounter" in usedLayerIds) layerCounter++
+            val layerId = "l$layerCounter"
+            usedLayerIds += layerId
+
+            val endMs = (cursorMs + clipDurationMs).coerceAtMost(PresetParser.MAX_DURATION_MS)
+            val animDur = (endMs - cursorMs).coerceAtMost(600)
+            newSlots += Slot(slotId, SlotType.IMAGE)
+            newLayers += Layer(
+                id = layerId,
+                slot = slotId,
+                startMs = cursorMs,
+                endMs = endMs,
+                fit = Fit.COVER,
+                x = Property.Constant(0.0),
+                y = Property.Constant(0.0),
+                scale = Property.Animated(listOf(Key(0, 1.15, snapEase), Key(animDur, 1.0, Ease.Linear))),
+                rotation = Property.Constant(0.0),
+                opacity = Property.Constant(1.0),
+                effects = emptyList(),
+            )
+            createdSlotIds += slotId
+            cursorMs = endMs
+        }
+
+        if (newLayers.isEmpty()) {
+            setBanner("Composition max length (10 min) reached")
+            return emptyList()
+        }
+
+        val updatedDuration = maxOf(state.preset.canvas.durationMs, cursorMs)
+        val updatedPreset = state.preset.copy(
+            canvas = state.preset.canvas.copy(durationMs = updatedDuration),
+            slots = state.preset.slots + newSlots,
+            layers = currentLayers + newLayers,
+        )
+        val firstNewIndex = currentLayers.size
+        commitDiscreteDocument(state.activeDocument.copy(preset = updatedPreset))
+        selectLayer(firstNewIndex, jumpToStartIfOutside = true)
+        return createdSlotIds
+    }
+
+    fun splitSelectedLayerAtPlayhead() {
+        val layers = state.preset.layers
+        if (layers.size >= PresetParser.MAX_LAYERS) {
+            setBanner("Maximum ${PresetParser.MAX_LAYERS} clips reached")
+            return
+        }
+        val idx = state.selectedLayerIndex
+        val layer = state.selectedLayer
+        val splitMs = state.playheadMs
+        if (splitMs <= layer.startMs + 100 || splitMs >= layer.endMs - 100) {
+            setBanner("Move playhead inside the selected clip to split")
+            return
+        }
+        val offsetMs = splitMs - layer.startMs
+        fun shiftPropForRight(prop: Property): Property = when (prop) {
+            is Property.Constant -> prop
+            is Property.Animated -> Property.Animated(
+                prop.keys.map { it.copy(timeMs = (it.timeMs - offsetMs).coerceIn(-600_000, 600_000)) },
+            )
+        }
+        val left = layer.copy(endMs = splitMs)
+        val rightId = generateUniqueLayerId(layers)
+        val right = layer.copy(
+            id = rightId,
+            startMs = splitMs,
+            endMs = layer.endMs,
+            x = shiftPropForRight(layer.x),
+            y = shiftPropForRight(layer.y),
+            scale = shiftPropForRight(layer.scale),
+            rotation = shiftPropForRight(layer.rotation),
+            opacity = shiftPropForRight(layer.opacity),
+            effects = layer.effects.map { fx ->
+                fx.copy(numbers = fx.numbers.mapValues { (_, p) -> shiftPropForRight(p) })
+            },
+        )
+        val updatedLayers = layers.toMutableList().apply {
+            set(idx, left)
+            add(idx + 1, right)
+        }
+        commitDiscreteDocument(state.activeDocument.copy(preset = state.preset.copy(layers = updatedLayers)))
+        selectLayer(idx + 1)
+    }
+
+    fun applyMotionPreset(presetId: String) {
+        val updatedLayer = MotionPresets.applyToLayer(state.selectedLayer, presetId)
+        updateLayerInDocument(updatedLayer, state.activeDocument.beatLinks, recordUndo = true)
+        val focusChannel = when (presetId) {
+            "slide_left" -> PropertyChannel.TransformX
+            "slide_up" -> PropertyChannel.TransformY
+            "tilt_spin" -> PropertyChannel.TransformRotation
+            "fade_in" -> PropertyChannel.Opacity
+            else -> PropertyChannel.TransformScale
+        }
+        selectChannel(focusChannel)
+    }
+
+    fun setSelectedLayerDuration(durationMs: Int) {
+        val layer = state.selectedLayer
+        val clampedDur = durationMs.coerceIn(200, 60_000)
+        val newEnd = (layer.startMs + clampedDur).coerceAtMost(PresetParser.MAX_DURATION_MS)
+        val updatedLayer = layer.copy(endMs = newEnd)
+        val updatedDuration = maxOf(state.preset.canvas.durationMs, newEnd)
+        val prev = state.activeDocument
+        val updatedLayers = prev.preset.layers.mapIndexed { idx, l ->
+            if (idx == state.selectedLayerIndex) updatedLayer else l
+        }
+        val nextDoc = prev.copy(
+            preset = prev.preset.copy(
+                canvas = prev.preset.canvas.copy(durationMs = updatedDuration),
+                layers = updatedLayers,
+            ),
+        )
+        commitDiscreteDocument(nextDoc)
+    }
+
+    fun moveSelectedLayerOnCanvas(dxCanvasPx: Double, dyCanvasPx: Double) {
+        val layer = state.selectedLayer
+        val rel = state.layerRelativePlayheadMs
+        val newX = (layer.x.at(rel) + dxCanvasPx).coerceIn(-100_000.0, 100_000.0)
+        val newY = (layer.y.at(rel) + dyCanvasPx).coerceIn(-100_000.0, 100_000.0)
+        val updatedX = updatePropertyAtCurrentTime(layer.x, rel.roundToInt(), newX)
+        val updatedY = updatePropertyAtCurrentTime(layer.y, rel.roundToInt(), newY)
+        updateLayerInDocument(layer.copy(x = updatedX, y = updatedY), state.activeDocument.beatLinks, recordUndo = false)
+    }
+
+    fun scaleSelectedLayerOnCanvas(scaleMultiplier: Double) {
+        val layer = state.selectedLayer
+        val rel = state.layerRelativePlayheadMs
+        val newScale = (layer.scale.at(rel) * scaleMultiplier).coerceIn(0.05, 100.0)
+        val updatedScale = updatePropertyAtCurrentTime(layer.scale, rel.roundToInt(), newScale)
+        updateLayerInDocument(layer.copy(scale = updatedScale), state.activeDocument.beatLinks, recordUndo = false)
+    }
+
+    fun setAudioDisplayLabel(label: String?) {
+        ensureAudioPresent()
+        state = state.copy(audioDisplayLabel = label)
+    }
+
+    fun renameProject(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        commitDiscreteDocument(state.activeDocument.copy(preset = state.preset.copy(name = clean)))
+    }
+
+    private fun updatePropertyAtCurrentTime(prop: Property, relTimeMs: Int, value: Double): Property =
+        when (prop) {
+            is Property.Constant -> Property.Constant(value)
+            is Property.Animated -> {
+                val nearIdx = prop.keys.indexOfFirst { abs(it.timeMs - relTimeMs) <= 25 }
+                if (nearIdx >= 0) {
+                    Property.Animated(prop.keys.mapIndexed { i, k -> if (i == nearIdx) k.copy(value = value) else k })
+                } else {
+                    CurveGraphEngine.upsertKeyframe(prop, relTimeMs, value)
+                }
+            }
+        }
 
     fun addEffectToSelectedLayer(effectUse: String) {
         val spec = state.effectsSpec[effectUse] ?: return

@@ -15,6 +15,14 @@ enum class WorkspaceTab(val label: String) {
     AUDIO("Audio"),
 }
 
+enum class EditorToolSheet {
+    NONE,
+    MOTION,
+    CURVE,
+    EFFECTS,
+    AUDIO,
+}
+
 enum class GraphMode(val label: String) {
     VALUE("Value"),
     SPEED("Speed"),

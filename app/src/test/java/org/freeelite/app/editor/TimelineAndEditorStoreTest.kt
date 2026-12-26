@@ -129,4 +129,43 @@ class TimelineAndEditorStoreTest {
         assertTrue(ticksZoomedOut.isNotEmpty())
         assertTrue(ticksZoomedIn.size >= ticksZoomedOut.count { it.timeMs <= 2000 })
     }
+
+    @Test
+    fun multiPhotoProjectAppendSplitAndMotionPresetsWorkCleanly() {
+        val store = createStore()
+        val initialSlots = store.createProjectFromPhotos("p_multi", "Holiday Reel", photoCount = 5)
+        assertEquals(listOf("photo1", "photo2", "photo3", "photo4", "photo5"), initialSlots)
+        assertEquals(5, store.state.preset.layers.size)
+        assertEquals(10_000, store.state.preset.canvas.durationMs)
+        assertTrue(store.state.validationErrors.isEmpty(), "Initial multi-photo invalid: ${store.state.validationErrors}")
+
+        val appendedSlots = store.appendPhotoLayers(3)
+        assertEquals(listOf("photo6", "photo7", "photo8"), appendedSlots)
+        assertEquals(8, store.state.preset.layers.size)
+        assertEquals(16_000, store.state.preset.canvas.durationMs)
+        assertEquals(10_000, store.state.preset.layers[5].startMs)
+        assertEquals(16_000, store.state.preset.layers[7].endMs)
+
+        // Split clip 0 (0..2000) at 1000ms
+        store.selectLayer(0)
+        store.setPlayheadMs(1000)
+        store.splitSelectedLayerAtPlayhead()
+        assertEquals(9, store.state.preset.layers.size)
+        assertEquals(0, store.state.preset.layers[0].startMs)
+        assertEquals(1000, store.state.preset.layers[0].endMs)
+        assertEquals(1000, store.state.preset.layers[1].startMs)
+        assertEquals(2000, store.state.preset.layers[1].endMs)
+
+        // Apply CapCut/Alight Motion one-tap preset & preview drag/scale
+        store.applyMotionPreset("pop_bounce")
+        assertIs<Property.Animated>(store.state.selectedLayer.scale)
+        assertIs<Property.Animated>(store.state.selectedLayer.opacity)
+
+        store.setSelectedLayerDuration(3500)
+        assertEquals(4500, store.state.selectedLayer.endMs)
+
+        store.moveSelectedLayerOnCanvas(45.0, -30.0)
+        store.scaleSelectedLayerOnCanvas(1.1)
+        assertTrue(store.state.validationErrors.isEmpty(), "Post-edit validation errors: ${store.state.validationErrors}")
+    }
 }

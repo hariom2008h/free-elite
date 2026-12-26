@@ -27,13 +27,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,8 +76,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.freeelite.app.editor.math.EasingPresets
-import org.freeelite.app.editor.math.HandleMirrorMode
-import org.freeelite.app.editor.math.toDisplayLabel
+import org.freeelite.app.editor.math.evaluateNormalized
 import org.freeelite.app.editor.model.GraphMode
 import org.freeelite.app.editor.model.KeyBeatRef
 import org.freeelite.app.editor.model.PropertyChannel
@@ -103,10 +107,20 @@ private data class DragHudReadout(
     val subtitle: String,
 )
 
+/**
+ * Alight Motion-inspired visual Curve Editor:
+ * - Clean channel pills + Keyframe stepper (`< ◆ >`) + `Done`
+ * - Big tactile 2-handle curve graph with 48dp hit targets & finger-offset HUD
+ * - Bottom visual curve thumbnail cards (`Linear`, `Ease In`, `Ease Out`, `Smooth`, `Overshoot`, `Hold`)
+ * - Optional `Pro` toggle revealing Speed Graph, Reference Overlay, Auto Height, Fit, Snap & Beat Lock
+ */
 @Composable
 fun CurveEditorPanel(
     state: EditorUiState,
+    onDone: () -> Unit,
     onSelectChannel: (PropertyChannel) -> Unit,
+    onPrevKey: () -> Unit,
+    onNextKey: () -> Unit,
     onToggleSeparateDimensions: () -> Unit,
     onToggleGraphMode: () -> Unit,
     onToggleReferenceGraph: () -> Unit,
@@ -137,6 +151,7 @@ fun CurveEditorPanel(
     var canvasW by remember { mutableFloatStateOf(1f) }
     var canvasH by remember { mutableFloatStateOf(1f) }
     var dragHud by remember { mutableStateOf<DragHudReadout?>(null) }
+    var showAdvancedBar by remember { mutableStateOf(false) }
 
     val latestState by rememberUpdatedState(state)
     val hitRadiusPx = with(density) { 24.dp.toPx() } // 48dp invisible touch target
@@ -165,166 +180,181 @@ fun CurveEditorPanel(
             .fillMaxSize()
             .background(FreeEliteColors.SurfaceDark),
     ) {
-        // Row 1: Property Channels + Separate Dimensions + Value/Speed Toggle
+        // Top Header: Channel pills + Keyframe stepper + Pro + Done
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(46.dp)
                 .background(FreeEliteColors.SurfaceElevated)
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            channels.forEach { ch ->
-                val isSelected = ch.id == state.selectedChannel.id
-                val chColor = channelColor(ch)
-                val isAnimated = state.selectedLayer.let { l ->
-                    when (ch) {
-                        PropertyChannel.TransformX -> l.x is Property.Animated
-                        PropertyChannel.TransformY -> l.y is Property.Animated
-                        PropertyChannel.TransformScale -> l.scale is Property.Animated
-                        PropertyChannel.TransformRotation -> l.rotation is Property.Animated
-                        PropertyChannel.Opacity -> l.opacity is Property.Animated
-                        is PropertyChannel.EffectNumber ->
-                            l.effects.getOrNull(ch.effectIndex)?.numbers?.get(ch.paramName) is Property.Animated
-                    }
-                }
-                Surface(
-                    onClick = { onSelectChannel(ch) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) chColor.copy(alpha = 0.2f) else FreeEliteColors.SurfaceCard,
-                    border = BorderStroke(1.dp, if (isSelected) chColor else FreeEliteColors.BorderSubtle),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                channels.forEach { ch ->
+                    val isSelected = ch.id == state.selectedChannel.id
+                    val chColor = channelColor(ch)
+                    Surface(
+                        onClick = { onSelectChannel(ch) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isSelected) chColor.copy(alpha = 0.2f) else FreeEliteColors.SurfaceCard,
+                        border = BorderStroke(1.dp, if (isSelected) chColor else FreeEliteColors.BorderSubtle),
+                        modifier = Modifier.height(32.dp),
                     ) {
-                        if (isAnimated) {
-                            Text("◆ ", color = chColor, fontSize = 9.sp)
+                        Box(modifier = Modifier.padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = ch.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) chColor else FreeEliteColors.TextSecondary,
+                            )
                         }
-                        Text(
-                            text = ch.shortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isSelected) chColor else FreeEliteColors.TextSecondary,
-                        )
-                    }
-                }
-            }
-
-            if (state.selectedChannel == PropertyChannel.TransformX || state.selectedChannel == PropertyChannel.TransformY) {
-                Surface(
-                    onClick = onToggleSeparateDimensions,
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (state.separateDimensions) FreeEliteColors.SurfaceCard else FreeEliteColors.AccentGreen.copy(alpha = 0.16f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (state.separateDimensions) FreeEliteColors.BorderSubtle else FreeEliteColors.AccentGreen,
-                    ),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (state.separateDimensions) "Sep X/Y" else "X+Y View",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (state.separateDimensions) FreeEliteColors.TextSecondary else FreeEliteColors.AccentGreen,
-                        )
                     }
                 }
             }
 
             Spacer(Modifier.width(4.dp))
 
-            // Value vs Speed single toggle (Section 4.1)
+            // Keyframe stepper `< ◆ >`
+            IconButton(onClick = onPrevKey, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Keyframe", tint = FreeEliteColors.TextSecondary)
+            }
             Surface(
-                onClick = onToggleGraphMode,
-                shape = RoundedCornerShape(10.dp),
-                color = FreeEliteColors.AccentViolet.copy(alpha = 0.18f),
-                border = BorderStroke(1.dp, FreeEliteColors.AccentViolet),
-                modifier = Modifier.height(36.dp),
+                onClick = onAddOrToggleKey,
+                shape = RoundedCornerShape(8.dp),
+                color = FreeEliteColors.AccentAmber.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, FreeEliteColors.AccentAmber),
+                modifier = Modifier.height(32.dp),
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("◆", color = FreeEliteColors.AccentAmber, fontSize = 12.sp)
+                }
+            }
+            IconButton(onClick = onNextKey, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Keyframe", tint = FreeEliteColors.TextSecondary)
+            }
+
+            Surface(
+                onClick = { showAdvancedBar = !showAdvancedBar },
+                shape = RoundedCornerShape(8.dp),
+                color = if (showAdvancedBar) FreeEliteColors.AccentViolet.copy(alpha = 0.2f) else FreeEliteColors.SurfaceCard,
+                border = BorderStroke(1.dp, if (showAdvancedBar) FreeEliteColors.AccentViolet else FreeEliteColors.BorderSubtle),
+                modifier = Modifier.height(32.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoGraph,
-                        contentDescription = null,
-                        tint = FreeEliteColors.AccentViolet,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (state.graphMode == GraphMode.VALUE) "Value Graph" else "Speed Graph",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreeEliteColors.AccentViolet,
-                    )
+                    Icon(Icons.Rounded.Tune, contentDescription = "Pro Controls", tint = FreeEliteColors.AccentViolet, modifier = Modifier.size(13.dp))
+                    Text("Pro", style = MaterialTheme.typography.labelSmall, color = FreeEliteColors.AccentViolet)
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            Surface(
+                onClick = onDone,
+                shape = RoundedCornerShape(8.dp),
+                color = FreeEliteColors.AccentCyan,
+                modifier = Modifier.height(32.dp),
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Check, contentDescription = "Done", tint = Color(0xFF06131D), modifier = Modifier.size(18.dp))
                 }
             }
         }
 
-        // Row 2: Graph Viewport Controls (Ref Overlay, Auto-Zoom Height, Fit All/Sel, Snap, Key, Beat-Lock)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .background(FreeEliteColors.SurfaceDark)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            GraphMiniPill(
-                label = "Ref",
-                icon = Icons.Rounded.Visibility,
-                active = state.showReferenceGraph,
-                tint = FreeEliteColors.ReferenceOverlay,
-                onClick = onToggleReferenceGraph,
-            )
-            GraphMiniPill(
-                label = "Auto H",
-                icon = Icons.Rounded.Height,
-                active = state.autoZoomHeight,
-                tint = FreeEliteColors.AccentCyan,
-                onClick = onToggleAutoZoomHeight,
-            )
-            GraphMiniPill(
-                label = "Fit All",
-                icon = Icons.Rounded.FitScreen,
-                active = false,
-                tint = FreeEliteColors.TextSecondary,
-                onClick = onFitAll,
-            )
-            GraphMiniPill(
-                label = "Fit Sel",
-                active = false,
-                tint = FreeEliteColors.TextSecondary,
-                onClick = onFitSelection,
-            )
-            GraphMiniPill(
-                label = "Snap",
-                icon = Icons.Rounded.CenterFocusStrong,
-                active = state.snapEnabled,
-                tint = FreeEliteColors.SnapGuide,
-                onClick = onToggleSnap,
-            )
-            GraphMiniPill(
-                label = "◆ Key",
-                active = false,
-                tint = FreeEliteColors.AccentAmber,
-                onClick = onAddOrToggleKey,
-            )
-            GraphMiniPill(
-                label = if (selectedKeyBeatLocked) "Beat Locked" else "Beat Lock",
-                icon = Icons.Rounded.MusicNote,
-                active = selectedKeyBeatLocked,
-                tint = FreeEliteColors.BeatGold,
-                onClick = onToggleBeatLock,
-            )
+        // Optional Pro Controls Row (Value/Speed, Ref, Auto Y, Fit, Snap, Beat Lock, Handle Mirror)
+        if (showAdvancedBar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(FreeEliteColors.SurfaceDark)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                GraphMiniPill(
+                    label = if (state.graphMode == GraphMode.VALUE) "Value" else "Speed",
+                    icon = Icons.Rounded.AutoGraph,
+                    active = true,
+                    tint = FreeEliteColors.AccentViolet,
+                    onClick = onToggleGraphMode,
+                )
+                GraphMiniPill(
+                    label = "Ref",
+                    icon = Icons.Rounded.Visibility,
+                    active = state.showReferenceGraph,
+                    tint = FreeEliteColors.ReferenceOverlay,
+                    onClick = onToggleReferenceGraph,
+                )
+                GraphMiniPill(
+                    label = "Auto Y",
+                    icon = Icons.Rounded.Height,
+                    active = state.autoZoomHeight,
+                    tint = FreeEliteColors.AccentCyan,
+                    onClick = onToggleAutoZoomHeight,
+                )
+                GraphMiniPill(
+                    label = "Fit",
+                    icon = Icons.Rounded.FitScreen,
+                    active = false,
+                    tint = FreeEliteColors.TextSecondary,
+                    onClick = onFitAll,
+                )
+                GraphMiniPill(
+                    label = "Fit Sel",
+                    active = false,
+                    tint = FreeEliteColors.TextSecondary,
+                    onClick = onFitSelection,
+                )
+                GraphMiniPill(
+                    label = "Snap",
+                    icon = Icons.Rounded.CenterFocusStrong,
+                    active = state.snapEnabled,
+                    tint = FreeEliteColors.SnapGuide,
+                    onClick = onToggleSnap,
+                )
+                GraphMiniPill(
+                    label = state.handleMirrorMode.label,
+                    icon = Icons.Rounded.Link,
+                    active = true,
+                    tint = FreeEliteColors.AccentAmber,
+                    onClick = onCycleMirrorMode,
+                )
+                GraphMiniPill(
+                    label = if (selectedKeyBeatLocked) "Beat Locked" else "Beat Lock",
+                    icon = Icons.Rounded.MusicNote,
+                    active = selectedKeyBeatLocked,
+                    tint = FreeEliteColors.BeatGold,
+                    onClick = onToggleBeatLock,
+                )
+                if (state.selectedChannel == PropertyChannel.TransformX || state.selectedChannel == PropertyChannel.TransformY) {
+                    GraphMiniPill(
+                        label = if (state.separateDimensions) "Sep X/Y" else "X+Y",
+                        active = !state.separateDimensions,
+                        tint = FreeEliteColors.AccentGreen,
+                        onClick = onToggleSeparateDimensions,
+                    )
+                }
+                if (state.selectedKeyIndex != null && state.selectedProperty is Property.Animated) {
+                    GraphMiniPill(
+                        label = "Del Key",
+                        icon = Icons.Rounded.DeleteOutline,
+                        active = true,
+                        tint = FreeEliteColors.AccentCoral,
+                        onClick = onDeleteSelectedKey,
+                    )
+                }
+            }
         }
 
         // Pure Compose Canvas Curve Graph
@@ -332,7 +362,8 @@ fun CurveEditorPanel(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(FreeEliteColors.BgCanvas)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .background(FreeEliteColors.BgCanvas, RoundedCornerShape(12.dp))
                 .onSizeChanged {
                     canvasW = it.width.toFloat().coerceAtLeast(1f)
                     canvasH = it.height.toFloat().coerceAtLeast(1f)
@@ -439,20 +470,14 @@ fun CurveEditorPanel(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         if (updatedKey != null) {
-                                            val snapTag = latestState.activeSnapGuides.joinToString(" · ") { guide ->
-                                                when (guide) {
-                                                    is SnapGuide.VerticalTime -> guide.label
-                                                    is SnapGuide.HorizontalValue -> guide.label
-                                                }
-                                            }
                                             dragHud = DragHudReadout(
                                                 xPx = curVp.timeToPx(updatedKey.timeMs.toDouble(), canvasW),
                                                 yPx = curVp.valueToPx(
                                                     if (cur.graphMode == GraphMode.VALUE) updatedKey.value else 0.0,
                                                     canvasH,
                                                 ),
-                                                title = "t: ${updatedKey.timeMs}ms · v: ${formatCompactNum(updatedKey.value)}",
-                                                subtitle = if (snapTag.isNotEmpty()) "Snap: $snapTag" else cur.selectedChannel.shortLabel,
+                                                title = "${updatedKey.timeMs}ms · ${formatCompactNum(updatedKey.value)}",
+                                                subtitle = cur.selectedChannel.shortLabel,
                                             )
                                         }
                                         change.consume()
@@ -470,12 +495,11 @@ fun CurveEditorPanel(
                                             dragHud = DragHudReadout(
                                                 xPx = hx,
                                                 yPx = hy,
-                                                title = "[%.2f, %.2f, %.2f, %.2f]".format(segEase.x1, segEase.y1, segEase.x2, segEase.y2),
-                                                subtitle = if (handles?.isFlatSegment == true) {
-                                                    "Flat segment · ${cur.handleMirrorMode.label}"
-                                                } else {
-                                                    "${cur.graphMode.label} · ${cur.handleMirrorMode.label}"
-                                                },
+                                                title = "Curve [%.2f, %.2f]".format(
+                                                    if (isOut) segEase.x1 else segEase.x2,
+                                                    if (isOut) segEase.y1 else segEase.y2,
+                                                ),
+                                                subtitle = if (handles?.isFlatSegment == true) "Same start & end value" else "Drag to shape curve",
                                             )
                                         }
                                         change.consume()
@@ -484,12 +508,6 @@ fun CurveEditorPanel(
                                         val relMs = curVp.pxToTime(pos.x, canvasW)
                                         val compMs = (cur.selectedLayer.startMs + relMs).roundToInt()
                                         onScrubPlayheadMs(compMs)
-                                        dragHud = DragHudReadout(
-                                            xPx = pos.x,
-                                            yPx = 42f,
-                                            title = "Playhead ${compMs}ms",
-                                            subtitle = "Layer t = ${relMs.roundToInt()}ms",
-                                        )
                                         change.consume()
                                     }
                                     CurveDragMode.PAN_OR_ZOOM -> {
@@ -524,12 +542,12 @@ fun CurveEditorPanel(
                 val layer = state.selectedLayer
                 val layerDuration = (layer.endMs - layer.startMs).coerceAtLeast(1)
 
-                // Shade outside active layer range [0..layerDuration]
+                // Shade outside clip bounds
                 val layerStartX = vp.timeToPx(0.0, size.width)
                 val layerEndX = vp.timeToPx(layerDuration.toDouble(), size.width)
                 if (layerStartX > 0f) {
                     drawRect(
-                        color = Color.Black.copy(alpha = 0.4f),
+                        color = Color.Black.copy(alpha = 0.35f),
                         topLeft = Offset.Zero,
                         size = Size(layerStartX.coerceAtMost(size.width), size.height),
                     )
@@ -537,82 +555,38 @@ fun CurveEditorPanel(
                 if (layerEndX < size.width) {
                     val left = layerEndX.coerceAtLeast(0f)
                     drawRect(
-                        color = Color.Black.copy(alpha = 0.4f),
+                        color = Color.Black.copy(alpha = 0.35f),
                         topLeft = Offset(left, 0f),
                         size = Size(size.width - left, size.height),
                     )
                 }
 
-                // Horizontal grid lines & left axis labels
+                // Clean grid lines
                 val gridRows = 4
-                for (r in 0..gridRows) {
+                for (r in 1 until gridRows) {
                     val frac = r.toFloat() / gridRows
-                    val valAtLine = vp.minValue + (1f - frac) * vp.valueSpan
                     val gy = frac * size.height
                     drawLine(
-                        color = if (abs(valAtLine) < vp.valueSpan * 0.03) {
-                            FreeEliteColors.BorderStrong
-                        } else {
-                            FreeEliteColors.BorderSubtle.copy(alpha = 0.45f)
-                        },
+                        color = FreeEliteColors.BorderSubtle.copy(alpha = 0.4f),
                         start = Offset(0f, gy),
                         end = Offset(size.width, gy),
                         strokeWidth = 1.dp.toPx(),
                     )
-                    if (r in 1 until gridRows) {
+                    if (showAdvancedBar) {
+                        val valAtLine = vp.minValue + (1f - frac) * vp.valueSpan
                         val label = textMeasurer.measure(
                             text = formatCompactNum(valAtLine),
-                            style = TextStyle(
-                                color = FreeEliteColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
+                            style = TextStyle(color = FreeEliteColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                         )
                         drawText(label, topLeft = Offset(6.dp.toPx(), gy - label.size.height - 2.dp.toPx()))
                     }
                 }
 
-                // Beat vertical lines (converted to layer-relative ms)
-                state.preset.audio?.beatsMs?.forEachIndexed { idx, beatMs ->
-                    val relBeat = (beatMs - layer.startMs).toDouble()
-                    val bx = vp.timeToPx(relBeat, size.width)
-                    if (bx in -8f..(size.width + 8f)) {
-                        drawLine(
-                            color = FreeEliteColors.BeatGold.copy(alpha = 0.28f),
-                            start = Offset(bx, 0f),
-                            end = Offset(bx, size.height),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f),
-                        )
-                        val bText = textMeasurer.measure(
-                            text = "B${idx + 1}",
-                            style = TextStyle(
-                                color = FreeEliteColors.BeatGold.copy(alpha = 0.7f),
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                        )
-                        drawText(bText, topLeft = Offset(bx + 3.dp.toPx(), 4.dp.toPx()))
-                    }
-                }
-
-                // Reference Graph Overlay (faint opposite graph + right-side gray scale, Section 4.1)
+                // Reference Graph Overlay when toggled in Pro
                 if (state.showReferenceGraph && activeKeys.size >= 2) {
                     val refMode = if (state.graphMode == GraphMode.VALUE) GraphMode.SPEED else GraphMode.VALUE
-                    val refSamples = CurveGraphEngine.sampleCurve(
-                        keys = activeKeys,
-                        mode = refMode,
-                        minTimeMs = vp.minTimeMs,
-                        maxTimeMs = vp.maxTimeMs,
-                        stepsPerSegment = 24,
-                    )
-                    val (refMin, refMax) = CurveGraphEngine.computeAutoValueBounds(
-                        keysList = listOf(activeKeys),
-                        mode = refMode,
-                        visibleMinTimeMs = vp.minTimeMs,
-                        visibleMaxTimeMs = vp.maxTimeMs,
-                        minSpanFloor = 0.4,
-                    )
+                    val refSamples = CurveGraphEngine.sampleCurve(activeKeys, refMode, vp.minTimeMs, vp.maxTimeMs, 24)
+                    val (refMin, refMax) = CurveGraphEngine.computeAutoValueBounds(listOf(activeKeys), refMode, vp.minTimeMs, vp.maxTimeMs, 0.4)
                     val refSpan = (refMax - refMin).coerceAtLeast(1e-3)
                     if (refSamples.size >= 2) {
                         val refPath = Path()
@@ -623,69 +597,14 @@ fun CurveEditorPanel(
                         }
                         drawPath(
                             path = refPath,
-                            color = FreeEliteColors.ReferenceOverlay.copy(alpha = 0.28f),
-                            style = Stroke(
-                                width = 1.6.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f),
-                            ),
-                        )
-                        // Right-side gray scale
-                        val unitSuffix = if (refMode == GraphMode.SPEED) "/s" else ""
-                        for (r in 1 until gridRows) {
-                            val frac = r.toFloat() / gridRows
-                            val refVal = refMin + (1f - frac) * refSpan
-                            val gy = frac * size.height
-                            val label = textMeasurer.measure(
-                                text = "${formatCompactNum(refVal)}$unitSuffix",
-                                style = TextStyle(
-                                    color = FreeEliteColors.ReferenceOverlay.copy(alpha = 0.55f),
-                                    fontSize = 9.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                            )
-                            drawText(
-                                label,
-                                topLeft = Offset(size.width - label.size.width - 6.dp.toPx(), gy - label.size.height - 2.dp.toPx()),
-                            )
-                        }
-                    }
-                }
-
-                // Combined X+Y companion curve when Separate Dimensions is OFF
-                if (!state.separateDimensions &&
-                    (state.selectedChannel == PropertyChannel.TransformX || state.selectedChannel == PropertyChannel.TransformY)
-                ) {
-                    val siblingChannel = if (state.selectedChannel == PropertyChannel.TransformX) {
-                        PropertyChannel.TransformY
-                    } else {
-                        PropertyChannel.TransformX
-                    }
-                    val siblingProp = if (siblingChannel == PropertyChannel.TransformY) layer.y else layer.x
-                    val siblingKeys = siblingProp.asKeyList()
-                    val siblingPts = CurveGraphEngine.sampleCurve(siblingKeys, state.graphMode, vp.minTimeMs, vp.maxTimeMs)
-                    if (siblingPts.size >= 2) {
-                        val sibPath = Path()
-                        siblingPts.forEachIndexed { idx, pt ->
-                            val sx = vp.timeToPx(pt.timeMs, size.width)
-                            val sy = vp.valueToPx(pt.value, size.height)
-                            if (idx == 0) sibPath.moveTo(sx, sy) else sibPath.lineTo(sx, sy)
-                        }
-                        drawPath(
-                            path = sibPath,
-                            color = channelColor(siblingChannel).copy(alpha = 0.42f),
-                            style = Stroke(width = 2.dp.toPx()),
+                            color = FreeEliteColors.ReferenceOverlay.copy(alpha = 0.3f),
+                            style = Stroke(width = 1.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)),
                         )
                     }
                 }
 
                 // Active curve polyline
-                val curvePts = CurveGraphEngine.sampleCurve(
-                    keys = activeKeys,
-                    mode = state.graphMode,
-                    minTimeMs = vp.minTimeMs,
-                    maxTimeMs = vp.maxTimeMs,
-                    stepsPerSegment = 28,
-                )
+                val curvePts = CurveGraphEngine.sampleCurve(activeKeys, state.graphMode, vp.minTimeMs, vp.maxTimeMs, 28)
                 if (curvePts.size >= 2) {
                     val mainPath = Path()
                     curvePts.forEachIndexed { idx, pt ->
@@ -696,11 +615,11 @@ fun CurveEditorPanel(
                     drawPath(
                         path = mainPath,
                         color = activeColor,
-                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
 
-                // Highlight selected segment & draw Bezier tangent handles
+                // Bezier tangent handles
                 val candidateSegments = buildSet {
                     state.selectedSegmentIndex?.takeIf { it in 0 until activeKeys.lastIndex }?.let { add(it) }
                     state.selectedKeyIndex?.let { kIdx ->
@@ -721,100 +640,83 @@ fun CurveEditorPanel(
                     val inX = vp.timeToPx(handles.inTimeMs, size.width)
                     val inY = vp.valueToPx(handles.inValue, size.height)
 
-                    // Tangent arms
                     drawLine(
-                        color = FreeEliteColors.TextSecondary.copy(alpha = 0.7f),
+                        color = Color.White.copy(alpha = 0.65f),
                         start = Offset(ax, ay),
                         end = Offset(outX, outY),
-                        strokeWidth = 1.6.dp.toPx(),
+                        strokeWidth = 1.8.dp.toPx(),
                     )
                     drawLine(
-                        color = FreeEliteColors.TextSecondary.copy(alpha = 0.7f),
+                        color = Color.White.copy(alpha = 0.65f),
                         start = Offset(bx, by),
                         end = Offset(inX, inY),
-                        strokeWidth = 1.6.dp.toPx(),
+                        strokeWidth = 1.8.dp.toPx(),
                     )
 
-                    val handleR = TouchTarget.HandleVisualRadius.toPx()
-                    drawCircle(color = FreeEliteColors.BgCanvas, radius = handleR + 1.5f, center = Offset(outX, outY))
+                    val handleR = 7.dp.toPx()
+                    drawCircle(color = FreeEliteColors.AccentAmber.copy(alpha = 0.25f), radius = handleR + 5f, center = Offset(outX, outY))
                     drawCircle(color = FreeEliteColors.AccentAmber, radius = handleR, center = Offset(outX, outY))
-                    drawCircle(color = FreeEliteColors.BgCanvas, radius = handleR + 1.5f, center = Offset(inX, inY))
+                    drawCircle(color = FreeEliteColors.AccentAmber.copy(alpha = 0.25f), radius = handleR + 5f, center = Offset(inX, inY))
                     drawCircle(color = FreeEliteColors.AccentAmber, radius = handleR, center = Offset(inX, inY))
                 }
 
-                // Keyframe diamond nodes
+                // Keyframe diamonds
                 val nodeR = TouchTarget.KeyNodeVisualRadius.toPx()
                 activeKeys.forEachIndexed { idx, key ->
                     val kx = vp.timeToPx(key.timeMs.toDouble(), size.width)
                     val ky = vp.valueToPx(if (state.graphMode == GraphMode.VALUE) key.value else 0.0, size.height)
                     val isSelected = idx == state.selectedKeyIndex
-                    val isBeat = KeyBeatRef(layer.id, state.selectedChannel.id, key.timeMs) in state.activeDocument.beatLinks
-                    val fillColor = when {
-                        isSelected -> Color.White
-                        isBeat -> FreeEliteColors.BeatGold
-                        else -> activeColor
-                    }
                     val diamond = Path().apply {
-                        val r = if (isSelected) nodeR * 1.25f else nodeR
+                        val r = if (isSelected) nodeR * 1.35f else nodeR
                         moveTo(kx, ky - r)
                         lineTo(kx + r, ky)
                         lineTo(kx, ky + r)
                         lineTo(kx - r, ky)
                         close()
                     }
-                    drawPath(path = diamond, color = fillColor)
-                    drawPath(
-                        path = diamond,
-                        color = if (isSelected) activeColor else FreeEliteColors.BgCanvas,
-                        style = Stroke(width = 1.6.dp.toPx()),
-                    )
+                    drawPath(path = diamond, color = if (isSelected) Color.White else activeColor)
+                    drawPath(path = diamond, color = activeColor, style = Stroke(width = 1.8.dp.toPx()))
                 }
 
-                // Snap guide lines
+                // Snap guides
                 state.activeSnapGuides.forEach { guide ->
                     when (guide) {
                         is SnapGuide.VerticalTime -> {
                             val gx = vp.timeToPx(guide.timeMs, size.width)
-                            drawLine(
-                                color = FreeEliteColors.SnapGuide,
-                                start = Offset(gx, 0f),
-                                end = Offset(gx, size.height),
-                                strokeWidth = 1.4.dp.toPx(),
-                            )
+                            drawLine(FreeEliteColors.SnapGuide, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1.4.dp.toPx())
                         }
                         is SnapGuide.HorizontalValue -> {
                             val gy = vp.valueToPx(guide.value, size.height)
-                            drawLine(
-                                color = FreeEliteColors.SnapGuide,
-                                start = Offset(0f, gy),
-                                end = Offset(size.width, gy),
-                                strokeWidth = 1.4.dp.toPx(),
-                            )
+                            drawLine(FreeEliteColors.SnapGuide, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.4.dp.toPx())
                         }
                     }
                 }
 
                 // Playhead line
                 val playX = vp.timeToPx(state.layerRelativePlayheadMs, size.width)
-                drawLine(
-                    color = FreeEliteColors.PlayheadRed,
-                    start = Offset(playX, 0f),
-                    end = Offset(playX, size.height),
-                    strokeWidth = 1.8.dp.toPx(),
-                )
-                drawCircle(
-                    color = FreeEliteColors.PlayheadRed,
-                    radius = 5.dp.toPx(),
-                    center = Offset(playX, 7.dp.toPx()),
-                )
+                drawLine(Color.White.copy(alpha = 0.85f), Offset(playX, 0f), Offset(playX, size.height), strokeWidth = 1.6.dp.toPx())
             }
 
-            // Finger-offset drag HUD above finger so user's thumb never blocks readout
+            if (activeKeys.size < 2) {
+                Surface(
+                    color = FreeEliteColors.SurfaceCard.copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Text(
+                        text = "Tap any curve card below to animate",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreeEliteColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
             dragHud?.let { hud ->
-                val offsetX = (hud.xPx - with(density) { 80.dp.toPx() })
-                    .coerceIn(8f, (canvasW - with(density) { 170.dp.toPx() }).coerceAtLeast(8f))
-                val offsetY = (hud.yPx - with(density) { 68.dp.toPx() })
-                    .coerceIn(8f, (canvasH - with(density) { 52.dp.toPx() }).coerceAtLeast(8f))
+                val offsetX = (hud.xPx - with(density) { 75.dp.toPx() })
+                    .coerceIn(8f, (canvasW - with(density) { 160.dp.toPx() }).coerceAtLeast(8f))
+                val offsetY = (hud.yPx - with(density) { 64.dp.toPx() })
+                    .coerceIn(8f, (canvasH - with(density) { 50.dp.toPx() }).coerceAtLeast(8f))
                 Surface(
                     color = FreeEliteColors.SurfaceCard.copy(alpha = 0.95f),
                     shape = RoundedCornerShape(10.dp),
@@ -822,121 +724,87 @@ fun CurveEditorPanel(
                     modifier = Modifier.offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) },
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        Text(
-                            text = hud.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreeEliteColors.TextPrimary,
-                        )
-                        Text(
-                            text = hud.subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FreeEliteColors.AccentCyan,
-                        )
+                        Text(hud.title, style = MaterialTheme.typography.labelMedium, color = FreeEliteColors.TextPrimary)
+                        Text(hud.subtitle, style = MaterialTheme.typography.labelSmall, color = FreeEliteColors.AccentCyan)
                     }
                 }
             }
         }
 
-        // 48dp Bottom Easing & Handle Chip Strip (Section 4.2)
+        // Alight Motion-style Visual Curve Preset Cards (drawn curve icons!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(66.dp)
                 .background(FreeEliteColors.SurfaceElevated)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             EasingPresets.chipStripPresets.forEach { preset ->
                 val isCurrent = selectedSegmentEase != null && EasingPresets.matchPreset(selectedSegmentEase)?.id == preset.id
+                val borderColor = if (isCurrent) FreeEliteColors.AccentCyan else FreeEliteColors.BorderSubtle
                 Surface(
                     onClick = { onApplyEase(preset.ease) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isCurrent) FreeEliteColors.AccentCyan.copy(alpha = 0.2f) else FreeEliteColors.SurfaceCard,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isCurrent) FreeEliteColors.AccentCyan else FreeEliteColors.BorderSubtle,
-                    ),
-                    modifier = Modifier.height(38.dp),
+                    color = if (isCurrent) FreeEliteColors.AccentCyan.copy(alpha = 0.16f) else FreeEliteColors.SurfaceCard,
+                    border = BorderStroke(if (isCurrent) 1.5.dp else 1.dp, borderColor),
+                    modifier = Modifier
+                        .width(66.dp)
+                        .height(54.dp),
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 11.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        MiniCurveThumbnail(
+                            ease = preset.ease,
+                            color = if (isCurrent) FreeEliteColors.AccentCyan else FreeEliteColors.TextPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp),
+                        )
                         Text(
                             text = preset.shortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isCurrent) FreeEliteColors.AccentCyan else FreeEliteColors.TextPrimary,
-                        )
-                    }
-                }
-            }
-
-            // Handle lock/break toggle: Aligned / Mirrored / Free
-            Surface(
-                onClick = onCycleMirrorMode,
-                shape = RoundedCornerShape(10.dp),
-                color = FreeEliteColors.AccentAmber.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, FreeEliteColors.AccentAmber),
-                modifier = Modifier.height(38.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Rounded.Link, contentDescription = null, tint = FreeEliteColors.AccentAmber, modifier = Modifier.size(15.dp))
-                    Text(
-                        text = state.handleMirrorMode.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreeEliteColors.AccentAmber,
-                    )
-                }
-            }
-
-            if (selectedSegmentEase != null) {
-                Surface(
-                    color = FreeEliteColors.BgCanvas,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = selectedSegmentEase.toDisplayLabel(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FreeEliteColors.TextMuted,
-                        )
-                    }
-                }
-            }
-
-            if (state.selectedKeyIndex != null && state.selectedProperty is Property.Animated) {
-                Surface(
-                    onClick = onDeleteSelectedKey,
-                    shape = RoundedCornerShape(10.dp),
-                    color = FreeEliteColors.AccentCoral.copy(alpha = 0.15f),
-                    border = BorderStroke(1.dp, FreeEliteColors.AccentCoral),
-                    modifier = Modifier.height(38.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Key", tint = FreeEliteColors.AccentCoral, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = "Del Key",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreeEliteColors.AccentCoral,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            color = if (isCurrent) FreeEliteColors.AccentCyan else FreeEliteColors.TextSecondary,
+                            maxLines = 1,
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiniCurveThumbnail(
+    ease: Ease,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val pad = 4.dp.toPx()
+        val w = (size.width - pad * 2f).coerceAtLeast(4f)
+        val h = (size.height - pad * 2f).coerceAtLeast(4f)
+        val path = Path()
+        val steps = 16
+        for (i in 0..steps) {
+            val p = i.toDouble() / steps
+            val yNorm = ease.evaluateNormalized(p).coerceIn(-0.35, 1.35)
+            val x = pad + (p * w).toFloat()
+            val y = pad + ((1.0 - yNorm) * h).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+        )
     }
 }
 
@@ -953,7 +821,7 @@ private fun GraphMiniPill(
         shape = RoundedCornerShape(8.dp),
         color = if (active) tint.copy(alpha = 0.18f) else FreeEliteColors.SurfaceCard,
         border = BorderStroke(1.dp, if (active) tint else FreeEliteColors.BorderSubtle),
-        modifier = Modifier.height(32.dp),
+        modifier = Modifier.height(30.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -961,7 +829,7 @@ private fun GraphMiniPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = if (active) tint else FreeEliteColors.TextSecondary, modifier = Modifier.size(14.dp))
+                Icon(icon, contentDescription = null, tint = if (active) tint else FreeEliteColors.TextSecondary, modifier = Modifier.size(13.dp))
             }
             Text(
                 text = label,

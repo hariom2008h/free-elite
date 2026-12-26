@@ -4,13 +4,17 @@ package org.freeelite.app.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.freeelite.app.editor.model.EditorToolSheet
 import org.freeelite.app.editor.model.PresetCatalog
 import org.freeelite.app.editor.model.PresetDocument
 import org.freeelite.app.editor.model.PropertyChannel
@@ -29,6 +34,7 @@ import org.freeelite.model.Ease
 import org.freeelite.model.EffectSpec
 import org.freeelite.model.Fit
 import org.freeelite.model.PresetError
+import org.freeelite.model.SlotType
 import org.freeelite.model.parseEffectManifest
 
 enum class AppScreen {
@@ -48,6 +54,9 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
     val slotBitmaps: StateFlow<Map<String, ImageBitmap>> = _slotBitmaps.asStateFlow()
 
     private var playbackJob: Job? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var preparedAudioReady = false
+    private var currentAudioUri: Uri? = null
 
     init {
         val effects = loadShaderSpecs()
@@ -105,18 +114,65 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
         return docs
     }
 
-    fun openInPlayer(document: PresetDocument) {
+    fun openInEditor(document: PresetDocument) {
         stopPlaybackLoop()
-        store.openDocument(document, studioMode = StudioMode.PLAYER)
+        releaseAudioPlayer()
+        _slotBitmaps.value = emptyMap()
+        store.openDocument(document, studioMode = StudioMode.EDITOR)
         _currentScreen.value = AppScreen.STUDIO_EDITOR
         syncState()
     }
 
-    fun openInEditor(document: PresetDocument) {
+    fun createProjectFromPickedPhotos(
+        uris: List<Uri>,
+        name: String = "My Video",
+        width: Int = 1080,
+        height: Int = 1920,
+        fps: Int = 60,
+    ) {
+        if (uris.isEmpty()) return
         stopPlaybackLoop()
-        store.openDocument(document, studioMode = StudioMode.EDITOR)
+        releaseAudioPlayer()
+        _slotBitmaps.value = emptyMap()
+        val slotIds = store.createProjectFromPhotos(
+            projectId = "proj_${System.currentTimeMillis()}",
+            name = name,
+            photoCount = uris.size,
+            width = width,
+            height = height,
+            fps = fps,
+        )
         _currentScreen.value = AppScreen.STUDIO_EDITOR
         syncState()
+        decodeAndBindSlotUris(slotIds.zip(uris))
+    }
+
+    fun appendPhotosToTimeline(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val newSlotIds = store.appendPhotoLayers(uris.size)
+        syncState()
+        if (newSlotIds.isNotEmpty()) {
+            decodeAndBindSlotUris(newSlotIds.zip(uris))
+        }
+    }
+
+    fun fillTemplateWithPickedPhotos(document: PresetDocument, uris: List<Uri>) {
+        openInEditor(document)
+        if (uris.isEmpty()) return
+        val imageSlots = document.preset.slots.filter { it.type == SlotType.IMAGE }.map { it.id }
+        val pairs = imageSlots.zip(uris)
+        if (pairs.isNotEmpty()) {
+            decodeAndBindSlotUris(pairs)
+        }
+    }
+
+    fun assignMultiplePhotosToCurrentSlots(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val imageSlots = store.state.preset.slots.filter { it.type == SlotType.IMAGE }.map { it.id }
+        val pairs = imageSlots.zip(uris)
+        if (pairs.isNotEmpty()) {
+            decodeAndBindSlotUris(pairs)
+        }
     }
 
     fun navigateToHub() {
@@ -134,6 +190,9 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
         durationMs: Int,
         background: String,
     ): List<PresetError> {
+        stopPlaybackLoop()
+        releaseAudioPlayer()
+        _slotBitmaps.value = emptyMap()
         val raw = PresetCatalog.createBlankPresetJson(name, width, height, fps, durationMs, background)
         val errors = store.importPresetJson("project_${System.currentTimeMillis()}", raw)
         if (errors.isEmpty()) {
@@ -144,6 +203,9 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun importJsonPreset(rawJson: String): List<PresetError> {
+        stopPlaybackLoop()
+        releaseAudioPlayer()
+        _slotBitmaps.value = emptyMap()
         val errors = store.importPresetJson("import_${System.currentTimeMillis()}", rawJson)
         if (errors.isEmpty()) {
             _currentScreen.value = AppScreen.STUDIO_EDITOR
@@ -154,23 +216,59 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun assignImageToSlot(slotId: String, uri: Uri?) {
         if (uri == null) return
+        decodeAndBindSlotUris(listOf(slotId to uri))
+    }
+
+    private fun decodeAndBindSlotUris(assignments: List<Pair<String, Uri>>) {
+        if (assignments.isEmpty()) return
         viewModelScope.launch {
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
-                        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                        val bmp = BitmapFactory.decodeStream(stream, null, options) ?: return@use null
-                        scaleDownIfOversized(bmp, 1600)
+            val decodedPairs = withContext(Dispatchers.IO) {
+                assignments.map { (slotId, uri) ->
+                    async {
+                        val bmp = decodeBitmapFromUri(uri)
+                        val label = queryDisplayName(uri) ?: "Photo"
+                        Triple(slotId, bmp?.asImageBitmap(), uri.toString() to label)
                     }
-                }.getOrNull()
+                }.awaitAll()
             }
-            if (decoded != null) {
-                _slotBitmaps.value = _slotBitmaps.value + (slotId to decoded.asImageBitmap())
-                store.setMediaSlotOverride(slotId, uri.toString(), uri.lastPathSegment ?: "Picked Photo")
-                syncState()
+            val newBitmaps = _slotBitmaps.value.toMutableMap()
+            for ((slotId, imgBmp, uriMeta) in decodedPairs) {
+                if (imgBmp != null) {
+                    newBitmaps[slotId] = imgBmp
+                    store.setMediaSlotOverride(slotId, uriMeta.first, uriMeta.second)
+                }
             }
+            _slotBitmaps.value = newBitmaps
+            syncState()
         }
     }
+
+    private fun decodeBitmapFromUri(uri: Uri): Bitmap? = runCatching {
+        val resolver = getApplication<Application>().contentResolver
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        var sampleSize = 1
+        val maxTarget = 1280
+        while (boundsOpts.outWidth / sampleSize > maxTarget * 2 ||
+            boundsOpts.outHeight / sampleSize > maxTarget * 2
+        ) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            ?: return null
+        scaleDownIfOversized(decoded, maxTarget)
+    }.getOrNull()
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+        } ?: uri.lastPathSegment
+    }.getOrNull()
 
     private fun scaleDownIfOversized(bitmap: Bitmap, maxEdge: Int): Bitmap {
         val w = bitmap.width
@@ -185,16 +283,67 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun assignAudioFile(uri: Uri?) {
+        if (uri == null) return
+        val label = queryDisplayName(uri) ?: "Audio Track"
+        currentAudioUri = uri
+        preparedAudioReady = false
+        mediaPlayer?.release()
+        val player = MediaPlayer()
+        mediaPlayer = player
+        runCatching {
+            player.setDataSource(getApplication(), uri)
+            player.setOnPreparedListener {
+                preparedAudioReady = true
+                if (store.state.isPlaying) {
+                    seekAudioToPlayhead()
+                    it.start()
+                }
+            }
+            player.prepareAsync()
+        }.onFailure {
+            preparedAudioReady = false
+        }
+        store.setAudioDisplayLabel(label)
+        syncState()
+    }
+
+    private fun seekAudioToPlayhead() {
+        val player = mediaPlayer ?: return
+        if (!preparedAudioReady) return
+        val sourceStart = store.state.preset.audio?.sourceStartMs ?: 0
+        val targetMs = (sourceStart + store.state.playheadMs).coerceAtLeast(0)
+        runCatching {
+            val dur = player.duration
+            if (dur > 0) player.seekTo(targetMs.coerceAtMost(dur - 50).coerceAtLeast(0))
+        }
+    }
+
+    private fun releaseAudioPlayer() {
+        preparedAudioReady = false
+        currentAudioUri = null
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+    }
+
     fun togglePlayback() {
         store.togglePlayback()
         syncState()
-        if (store.state.isPlaying) startPlaybackLoop() else stopPlaybackLoop()
+        if (store.state.isPlaying) {
+            seekAudioToPlayhead()
+            if (preparedAudioReady) runCatching { mediaPlayer?.start() }
+            startPlaybackLoop()
+        } else {
+            if (preparedAudioReady) runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+            stopPlaybackLoop()
+        }
     }
 
     private fun startPlaybackLoop() {
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             var lastNs = System.nanoTime()
+            var prevPlayhead = store.state.playheadMs
             while (isActive && store.state.isPlaying) {
                 val intervalMs = (1000L / store.state.preset.canvas.fps.coerceIn(1, 60)).coerceAtLeast(16L)
                 delay(intervalMs)
@@ -202,8 +351,17 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
                 val elapsedMs = ((nowNs - lastNs) / 1_000_000L).toInt().coerceIn(1, 100)
                 lastNs = nowNs
                 store.stepPlayheadBy(elapsedMs)
+                val nextPlayhead = store.state.playheadMs
+                if (nextPlayhead < prevPlayhead) {
+                    // Looped back to start
+                    seekAudioToPlayhead()
+                }
+                prevPlayhead = nextPlayhead
                 syncState()
-                if (!store.state.isPlaying) break
+                if (!store.state.isPlaying) {
+                    if (preparedAudioReady) runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+                    break
+                }
             }
         }
     }
@@ -213,12 +371,13 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
         playbackJob = null
     }
 
+    fun setToolSheet(sheet: EditorToolSheet) { store.setToolSheet(sheet); syncState() }
     fun setStudioMode(mode: StudioMode) { store.setStudioMode(mode); syncState() }
     fun setWorkspaceTab(tab: WorkspaceTab) { store.setWorkspaceTab(tab); syncState() }
     fun toggleLooping() { store.toggleLooping(); syncState() }
-    fun setPlayheadMs(ms: Int) { store.setPlayheadMs(ms); syncState() }
-    fun jumpToAdjacentBeat(forward: Boolean) { stopPlaybackLoop(); store.jumpToAdjacentBeat(forward); syncState() }
-    fun jumpToAdjacentKeyframe(forward: Boolean) { stopPlaybackLoop(); store.jumpToAdjacentKeyframe(forward); syncState() }
+    fun setPlayheadMs(ms: Int) { store.setPlayheadMs(ms); seekAudioToPlayhead(); syncState() }
+    fun jumpToAdjacentBeat(forward: Boolean) { stopPlaybackLoop(); store.jumpToAdjacentBeat(forward); seekAudioToPlayhead(); syncState() }
+    fun jumpToAdjacentKeyframe(forward: Boolean) { stopPlaybackLoop(); store.jumpToAdjacentKeyframe(forward); seekAudioToPlayhead(); syncState() }
     fun selectLayer(index: Int, jumpIfOutside: Boolean = false) { store.selectLayer(index, jumpIfOutside); syncState() }
     fun selectChannel(channel: PropertyChannel) { store.selectChannel(channel); syncState() }
     fun toggleSeparateDimensions() { store.toggleSeparateDimensions(); syncState() }
@@ -258,7 +417,13 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
     fun zoomTimelineAt(focalPx: Float, zoom: Float) { store.zoomTimelineAt(focalPx, zoom); syncState() }
     fun panTimelineBy(dxPx: Float, w: Float) { store.panTimelineBy(dxPx, w); syncState() }
     fun fitTimeline(w: Float) { store.fitTimeline(w); syncState() }
-    fun scrubTimelinePlayhead(rawMs: Double, snapPx: Float) { stopPlaybackLoop(); store.scrubTimelinePlayhead(rawMs, snapPx); syncState() }
+    fun scrubTimelinePlayhead(rawMs: Double, snapPx: Float) {
+        stopPlaybackLoop()
+        if (preparedAudioReady) runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+        store.scrubTimelinePlayhead(rawMs, snapPx)
+        seekAudioToPlayhead()
+        syncState()
+    }
     fun dragTimelineClip(idx: Int, startMs: Double, snapPx: Float) { store.dragTimelineClip(idx, startMs, snapPx); syncState() }
     fun trimTimelineClipStart(idx: Int, startMs: Double, snapPx: Float) { store.trimTimelineClipStart(idx, startMs, snapPx); syncState() }
     fun trimTimelineClipEnd(idx: Int, endMs: Double, snapPx: Float) { store.trimTimelineClipEnd(idx, endMs, snapPx); syncState() }
@@ -266,13 +431,19 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
     fun setLayerFit(fit: Fit) { store.setLayerFit(fit); syncState() }
     fun setLayerSlot(slotId: String) { store.setLayerSlot(slotId); syncState() }
     fun addNewLayer() { store.addNewLayer(); syncState() }
+    fun splitSelectedLayerAtPlayhead() { store.splitSelectedLayerAtPlayhead(); syncState() }
+    fun applyMotionPreset(presetId: String) { store.applyMotionPreset(presetId); syncState() }
+    fun setSelectedLayerDuration(durationMs: Int) { store.setSelectedLayerDuration(durationMs); syncState() }
+    fun moveSelectedLayerOnCanvas(dxCanvasPx: Double, dyCanvasPx: Double) { store.moveSelectedLayerOnCanvas(dxCanvasPx, dyCanvasPx); syncState() }
+    fun scaleSelectedLayerOnCanvas(scaleMultiplier: Double) { store.scaleSelectedLayerOnCanvas(scaleMultiplier); syncState() }
+    fun renameProject(name: String) { store.renameProject(name); syncState() }
     fun duplicateSelectedLayer() { store.duplicateSelectedLayer(); syncState() }
     fun deleteSelectedLayer() { store.deleteSelectedLayer(); syncState() }
     fun addEffectToSelectedLayer(use: String) { store.addEffectToSelectedLayer(use); syncState() }
     fun removeEffectFromSelectedLayer(idx: Int) { store.removeEffectFromSelectedLayer(idx); syncState() }
     fun toggleEffectFlag(idx: Int, flagName: String) { store.toggleEffectFlag(idx, flagName); syncState() }
     fun addImageSlot(slotId: String) { store.addImageSlot(slotId); syncState() }
-    fun updateAudioSourceStart(ms: Int) { store.updateAudioSourceStart(ms); syncState() }
+    fun updateAudioSourceStart(ms: Int) { store.updateAudioSourceStart(ms); seekAudioToPlayhead(); syncState() }
     fun addBeatAtPlayhead() { store.addBeatAtPlayhead(); syncState() }
     fun removeBeatAt(idx: Int) { store.removeBeatAt(idx); syncState() }
     fun generateBpmBeats(bpm: Int) { store.generateBpmBeats(bpm); syncState() }
@@ -285,6 +456,7 @@ class FreeEliteViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         stopPlaybackLoop()
+        releaseAudioPlayer()
         super.onCleared()
     }
 }

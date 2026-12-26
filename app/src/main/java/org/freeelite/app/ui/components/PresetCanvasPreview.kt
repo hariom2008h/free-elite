@@ -5,10 +5,13 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -34,7 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,10 +58,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
@@ -79,6 +87,10 @@ fun PresetCanvasViewport(
     selectedLayerIndex: Int,
     showSelectionOutline: Boolean,
     slotBitmaps: Map<String, ImageBitmap>,
+    onBeginPreviewDrag: () -> Unit = {},
+    onDragLayer: (dxCanvasPx: Double, dyCanvasPx: Double) -> Unit = { _, _ -> },
+    onScaleLayer: (scaleMultiplier: Double) -> Unit = {},
+    onCommitPreviewDrag: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val aspect = (preset.canvas.width.toFloat() / preset.canvas.height.coerceAtLeast(1).toFloat())
@@ -92,11 +104,14 @@ fun PresetCanvasViewport(
         preset.audio?.beatsMs?.any { abs(it - playheadMs) <= 75 } == true
     }
 
+    var viewW by remember { mutableFloatStateOf(1f) }
+    val latestPreset by rememberUpdatedState(preset)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .background(Color(0xFF06080C))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         val maxAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
@@ -108,9 +123,41 @@ fun PresetCanvasViewport(
 
         Box(
             modifier = sizeModifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, FreeEliteColors.BorderSubtle, RoundedCornerShape(8.dp))
-                .clipToBounds(),
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, FreeEliteColors.BorderSubtle, RoundedCornerShape(10.dp))
+                .clipToBounds()
+                .onSizeChanged { viewW = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(showSelectionOutline) {
+                    if (!showSelectionOutline) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var started = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            val pan = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            if (abs(pan.x) > 1f || abs(pan.y) > 1f || abs(zoom - 1f) > 0.005f) {
+                                if (!started) {
+                                    started = true
+                                    onBeginPreviewDrag()
+                                }
+                                val canvasScale = latestPreset.canvas.width.toDouble() / viewW.toDouble()
+                                if (abs(pan.x) > 0.5f || abs(pan.y) > 0.5f) {
+                                    onDragLayer(pan.x * canvasScale, pan.y * canvasScale)
+                                }
+                                if (pressed.size >= 2 && abs(zoom - 1f) > 0.005f) {
+                                    onScaleLayer(zoom.toDouble())
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                        if (started) {
+                            onCommitPreviewDrag()
+                        }
+                    }
+                },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawRect(color = bgColor)
@@ -151,12 +198,12 @@ fun PresetCanvasViewport(
 
                         if (showSelectionOutline && layerIdx == selectedLayerIndex) {
                             drawRect(
-                                color = FreeEliteColors.AccentCyan.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.7f),
                                 topLeft = Offset(-size.width * 0.5f, -size.height * 0.5f),
                                 size = size,
                                 style = Stroke(
-                                    width = 2.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f),
+                                    width = 1.6.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
                                 ),
                             )
                         }
@@ -199,7 +246,6 @@ fun PresetCanvasViewport(
 fun TransportControlBar(
     playheadMs: Int,
     durationMs: Int,
-    fps: Int,
     isPlaying: Boolean,
     isLooping: Boolean,
     hasBeats: Boolean,
@@ -207,90 +253,62 @@ fun TransportControlBar(
     onToggleLoop: () -> Unit,
     onPrevBeat: () -> Unit,
     onNextBeat: () -> Unit,
-    onPrevKey: () -> Unit,
-    onNextKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = FreeEliteColors.SurfaceDark,
+        color = FreeEliteColors.BgCanvas,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "${TimelineEngine.formatTimecode(playheadMs, fps)} / ${TimelineEngine.formatTimeShort(durationMs)}",
+                text = "${TimelineEngine.formatTimeShort(playheadMs)} / ${TimelineEngine.formatTimeShort(durationMs)}",
                 style = MaterialTheme.typography.labelMedium,
                 color = FreeEliteColors.TextSecondary,
             )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onPrevBeat,
-                    enabled = hasBeats,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous Beat",
-                        tint = if (hasBeats) FreeEliteColors.BeatGold else FreeEliteColors.TextMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onPrevKey,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Text("◆", color = FreeEliteColors.AccentCyan, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasBeats) {
+                    IconButton(onClick = onPrevBeat, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Beat", tint = FreeEliteColors.BeatGold, modifier = Modifier.size(20.dp))
+                    }
                 }
                 Surface(
                     onClick = onTogglePlay,
                     shape = CircleShape,
-                    color = FreeEliteColors.AccentCyan,
-                    modifier = Modifier.size(40.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color(0xFF06131D),
+                            tint = Color.Black,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-                IconButton(
-                    onClick = onNextKey,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Text("◆", color = FreeEliteColors.AccentCyan, fontSize = 11.sp)
-                }
-                IconButton(
-                    onClick = onNextBeat,
-                    enabled = hasBeats,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next Beat",
-                        tint = if (hasBeats) FreeEliteColors.BeatGold else FreeEliteColors.TextMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (hasBeats) {
+                    IconButton(onClick = onNextBeat, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next Beat", tint = FreeEliteColors.BeatGold, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
 
             IconButton(
                 onClick = onToggleLoop,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(42.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Repeat,
-                    contentDescription = "Toggle Loop",
-                    tint = if (isLooping) FreeEliteColors.AccentGreen else FreeEliteColors.TextMuted,
+                    contentDescription = "Repeat",
+                    tint = if (isLooping) FreeEliteColors.AccentCyan else FreeEliteColors.TextMuted,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -397,32 +415,11 @@ private fun DrawScope.drawProceduralSlotCard(
         cornerRadius = CornerRadius(if (layer.fit == Fit.CONTAIN) 18f else 0f),
     )
 
-    // Subtle geometric focal circle & crosshairs for verifying rotation/scale/motion
-    drawCircle(
-        color = Color.White.copy(alpha = 0.14f * alpha),
-        radius = min(drawW, drawH) * 0.28f,
-        center = Offset.Zero,
-        style = Stroke(width = 2.dp.toPx()),
-    )
-    drawLine(
-        color = Color.White.copy(alpha = 0.12f * alpha),
-        start = Offset(-drawW * 0.18f, 0f),
-        end = Offset(drawW * 0.18f, 0f),
-        strokeWidth = 1.5.dp.toPx(),
-    )
-    drawLine(
-        color = Color.White.copy(alpha = 0.12f * alpha),
-        start = Offset(0f, -drawH * 0.18f),
-        end = Offset(0f, drawH * 0.18f),
-        strokeWidth = 1.5.dp.toPx(),
-    )
-
     val label = textMeasurer.measure(
-        text = "${layer.slot}\n${layer.id} · ${layer.fit.name.lowercase()}",
+        text = layer.slot.replaceFirstChar { it.uppercase() },
         style = TextStyle(
-            color = Color.White.copy(alpha = (0.9f * alpha).coerceIn(0f, 1f)),
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
+            color = Color.White.copy(alpha = (0.85f * alpha).coerceIn(0f, 1f)),
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
         ),
     )
