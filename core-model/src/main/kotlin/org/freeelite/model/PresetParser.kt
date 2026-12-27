@@ -16,7 +16,11 @@ sealed interface ParseResult {
  * Strict parser for community (untrusted) preset files.
  * Error paths are JSON pointers so that a person or an LLM can fix the file.
  */
-class PresetParser(private val effects: Map<String, EffectSpec>) {
+class PresetParser(
+    private val effects: Map<String, EffectSpec>,
+    /** editor projects may be empty; shared presets may not */
+    private val allowEmpty: Boolean = false,
+) {
 
     fun parse(text: String): ParseResult {
         if (text.length > MAX_CHARS) return fail("", "file is larger than $MAX_CHARS characters")
@@ -97,7 +101,7 @@ class PresetParser(private val effects: Map<String, EffectSpec>) {
             val slots = slots(o["slots"]) ?: return null
             val audio = o["audio"]?.let { audio(it, canvas, slots) }
             val raw = array(o["layers"], "/layers", MAX_LAYERS) ?: return null
-            if (raw.isEmpty()) err("/layers", "needs at least one layer")
+            if (raw.isEmpty() && !allowEmpty) err("/layers", "needs at least one layer")
             var keyCount = 0
             val ids = mutableSetOf<String>()
             val layers = raw.mapIndexedNotNull { i, e ->
@@ -133,8 +137,9 @@ class PresetParser(private val effects: Map<String, EffectSpec>) {
                 val type = when (string(o["type"], "/slots/$i/type")) {
                     "image" -> SlotType.IMAGE
                     "audio" -> SlotType.AUDIO
+                    "video" -> SlotType.VIDEO
                     null -> null
-                    else -> err("/slots/$i/type", "expected \"image\" or \"audio\"")
+                    else -> err("/slots/$i/type", "expected \"image\", \"video\" or \"audio\"")
                 }
                 if (id != null && !ids.add(id)) err("/slots/$i/id", "duplicate id \"$id\"")
                 if (id == null || type == null) null else Slot(id, type)
@@ -159,13 +164,17 @@ class PresetParser(private val effects: Map<String, EffectSpec>) {
         }
 
         fun layer(e: JsonElement, path: String, canvas: Canvas, slots: List<Slot>, audio: Audio?): Layer? {
-            val o = obj(e, path, "id", "type", "slot", "startMs", "endMs", "fit", "transform", "opacity", "effects")
+            val o = obj(e, path, "id", "type", "slot", "startMs", "endMs", "sourceStartMs", "fit", "transform", "opacity", "effects")
                 ?: return null
             val id = string(o["id"], "$path/id")
-            if (string(o["type"], "$path/type")?.let { it != "image" } == true) err("$path/type", "v1 supports only \"image\"")
+            val type = string(o["type"], "$path/type")
+            if (type != null && type != "image" && type != "video") err("$path/type", "expected \"image\" or \"video\"")
+            val video = type == "video"
+            if (!video && "sourceStartMs" in o) err("$path/sourceStartMs", "only video layers have a source offset")
+            val sourceStart = o["sourceStartMs"]?.let { int(it, "$path/sourceStartMs", 0, Int.MAX_VALUE) } ?: 0
             val slot = string(o["slot"], "$path/slot")
-            if (slot != null && slots.none { it.id == slot && it.type == SlotType.IMAGE }) {
-                err("$path/slot", "no image slot named \"$slot\"")
+            if (slot != null && slots.none { it.id == slot && it.type == if (video) SlotType.VIDEO else SlotType.IMAGE }) {
+                err("$path/slot", "no ${if (video) "video" else "image"} slot named \"$slot\"")
             }
             val start = int(o["startMs"], "$path/startMs", 0, canvas.durationMs)
             val end = int(o["endMs"], "$path/endMs", 0, canvas.durationMs)
@@ -188,7 +197,7 @@ class PresetParser(private val effects: Map<String, EffectSpec>) {
                 ?.mapIndexedNotNull { i, f -> effect(f, "$path/effects/$i", ctx) } ?: emptyList()
             return Layer(
                 id ?: return null, slot ?: return null, start ?: return null, end ?: return null,
-                fit, x, y, scale, rotation, opacity, fx,
+                fit, x, y, scale, rotation, opacity, fx, video, sourceStart,
             )
         }
 

@@ -1,0 +1,2 @@
+{ "id": "vignette", "major": 1, "name": "Vignette", "license": "Apache-2.0", "passes": ["effect.frag"], "preview": "full",
+  "params": { "amount": { "type": "float", "min": 0.0, "max": 1.0, "default": 0.5 } } }

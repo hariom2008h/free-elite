@@ -1,0 +1,2 @@
+{ "id": "saturation", "major": 1, "name": "Saturation", "license": "Apache-2.0", "passes": ["effect.frag"], "preview": "full",
+  "params": { "saturation": { "type": "float", "min": 0.0, "max": 3.0, "default": 1.0 } } }

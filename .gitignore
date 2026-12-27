@@ -1,9 +1,9 @@
 .gradle/
-.kotlin/
 build/
 *.apk
 *.jks
-*.keystore
 local.properties
 *.xml.local
 samples-private/
+*.keystore
+!app/debug.keystore

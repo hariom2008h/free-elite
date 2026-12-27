@@ -15,3 +15,8 @@ meaning (slot names, effect params, beat indexes, unique ids, size limits) and i
 - Unknown keys are errors, except keys that start with `x-`.
 - No scripts, expressions, URLs or file paths.
 - Limits: 1,000,000 characters, 50 layers, 2000 keyframes, 10 minutes, canvas side 1920.
+
+## Video layers
+
+A slot may have `"type": "video"`. A layer with `"type": "video"` uses such a slot and may set
+`sourceStartMs` (default 0): the position in the video file shown at the layer's `startMs`.

@@ -1,0 +1,2 @@
+{ "id": "tiles", "major": 1, "name": "Mirror Tiles", "license": "Apache-2.0", "passes": ["effect.frag"], "preview": "full",
+  "params": { "count": { "type": "float", "min": 1.0, "max": 8.0, "default": 2.0 } } }

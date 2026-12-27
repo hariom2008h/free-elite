@@ -8,7 +8,13 @@ sealed interface ParamSpec {
     data class Flag(val default: Boolean) : ParamSpec
 }
 
-data class EffectSpec(val key: String, val params: Map<String, ParamSpec>)
+/** dir is the folder under shaders/, passes are fragment shader file names in run order. */
+data class EffectSpec(
+    val key: String,
+    val params: Map<String, ParamSpec>,
+    val dir: String = "",
+    val passes: List<String> = emptyList(),
+)
 
 /** Reads shaders/<id>/manifest.json. Manifests are repo files, so errors throw. */
 fun parseEffectManifest(text: String): EffectSpec {
@@ -26,5 +32,7 @@ fun parseEffectManifest(text: String): EffectSpec {
             else -> error("$key: unknown type '$type' for param '$name'")
         }
     }
-    return EffectSpec(key, params)
+    val dir = o.getValue("id").jsonPrimitive.content
+    val passes = o.getValue("passes").jsonArray.map { it.jsonPrimitive.content }
+    return EffectSpec(key, params, dir, passes)
 }

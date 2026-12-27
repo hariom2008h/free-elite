@@ -13,7 +13,7 @@ data class Preset(
 
 data class Canvas(val width: Int, val height: Int, val fps: Int, val durationMs: Int, val background: String)
 
-enum class SlotType { IMAGE, AUDIO }
+enum class SlotType { IMAGE, AUDIO, VIDEO }
 
 data class Slot(val id: String, val type: SlotType)
 
@@ -34,6 +34,9 @@ data class Layer(
     val rotation: Property,
     val opacity: Property,
     val effects: List<Effect>,
+    val video: Boolean = false,
+    /** video layers only: offset into the source file at which the layer starts */
+    val sourceStartMs: Int = 0,
 )
 
 data class Effect(val use: String, val numbers: Map<String, Property>, val flags: Map<String, Boolean>)
